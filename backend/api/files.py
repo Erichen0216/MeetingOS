@@ -15,6 +15,7 @@ from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import FileResponse
 
 from backend.config import DATA_DIR
+from backend.core.safe_path import safe_child
 
 logger = logging.getLogger("meetingos.files")
 
@@ -39,6 +40,14 @@ def _safe_filename(name: str) -> str:
     import re
     name = re.sub(r'[<>:"/\\|?*]', '_', name)
     return name.strip()
+
+
+def _file_in(base: Path, filename: str) -> Path:
+    """下載 / 刪除用：只允許 base 資料夾內的單一檔名，否則 404"""
+    path = safe_child(base, filename)
+    if path is None:
+        raise HTTPException(404, "檔案不存在")
+    return path
 
 
 def _default_filename(ext: str) -> str:
@@ -174,7 +183,7 @@ async def list_files():
 @router.get("/video/{filename}")
 async def get_video(filename: str):
     """下載/串流錄影檔案"""
-    path = RECORDINGS_DIR / _safe_filename(filename)
+    path = _file_in(RECORDINGS_DIR, filename)
     if not path.exists() or not path.is_file():
         raise HTTPException(404, "檔案不存在")
     return FileResponse(path, media_type="video/webm", filename=path.name)
@@ -183,7 +192,7 @@ async def get_video(filename: str):
 @router.get("/audio/{filename}")
 async def get_audio(filename: str):
     """下載/串流錄音檔案"""
-    path = AUDIO_DIR / _safe_filename(filename)
+    path = _file_in(AUDIO_DIR, filename)
     if not path.exists() or not path.is_file():
         raise HTTPException(404, "檔案不存在")
     return FileResponse(path, media_type="audio/wav", filename=path.name)
@@ -192,8 +201,8 @@ async def get_audio(filename: str):
 @router.delete("/video/{filename}")
 async def delete_video(filename: str):
     """刪除錄影檔案"""
-    path = RECORDINGS_DIR / _safe_filename(filename)
-    if not path.exists():
+    path = _file_in(RECORDINGS_DIR, filename)
+    if not path.is_file():
         raise HTTPException(404, "檔案不存在")
     path.unlink()
     logger.info(f"Video deleted: {filename}")
@@ -203,8 +212,8 @@ async def delete_video(filename: str):
 @router.delete("/audio/{filename}")
 async def delete_audio(filename: str):
     """刪除錄音檔案"""
-    path = AUDIO_DIR / _safe_filename(filename)
-    if not path.exists():
+    path = _file_in(AUDIO_DIR, filename)
+    if not path.is_file():
         raise HTTPException(404, "檔案不存在")
     path.unlink()
     logger.info(f"Audio deleted: {filename}")
@@ -214,7 +223,7 @@ async def delete_audio(filename: str):
 @router.get("/transcript/{filename}")
 async def get_transcript(filename: str):
     """下載/檢視逐字稿"""
-    path = TRANSCRIPTS_DIR / _safe_filename(filename)
+    path = _file_in(TRANSCRIPTS_DIR, filename)
     if not path.exists() or not path.is_file():
         raise HTTPException(404, "檔案不存在")
     media = "application/json" if path.suffix == ".json" else "text/plain; charset=utf-8"
@@ -224,8 +233,8 @@ async def get_transcript(filename: str):
 @router.delete("/transcript/{filename}")
 async def delete_transcript(filename: str):
     """刪除逐字稿"""
-    path = TRANSCRIPTS_DIR / _safe_filename(filename)
-    if not path.exists():
+    path = _file_in(TRANSCRIPTS_DIR, filename)
+    if not path.is_file():
         raise HTTPException(404, "檔案不存在")
     path.unlink()
     logger.info(f"Transcript deleted: {filename}")

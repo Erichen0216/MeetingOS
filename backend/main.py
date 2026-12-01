@@ -17,7 +17,7 @@ except ImportError:
     pass
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+from backend.api.origin_guard import SameOriginGuard
 from fastapi.responses import FileResponse
 
 from backend.config import PROJECT_ROOT
@@ -77,14 +77,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# 同源檢查：拒絕其他網站的 HTTP / WebSocket 請求（原本 CORS 為 "*"，任何網頁都能讀取會議資料）。
+# 前端與 API 同源，不需要 CORS。
+app.add_middleware(SameOriginGuard)
 
 # Routes
 app.include_router(meetings_api.router)

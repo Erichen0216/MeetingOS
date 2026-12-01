@@ -163,6 +163,7 @@ python -m backend.main
 ### FR-6 檔案管理
 - FR-6.1 上傳 / 列出 / 播放 / 刪除錄影（.webm .mp4 .mkv）、錄音（.wav .webm .mp3 .ogg .flac）、逐字稿（.txt .json）。
 - FR-6.2 同名檔案自動加序號，不覆蓋。
+- FR-6.3 下載 / 刪除只接受該資料夾內的單一檔名；含路徑、`..`、磁碟代號者一律 404。
 
 ### FR-7 設定
 - FR-7.1 讀取設定時 API Key（長度 ≥ 12）遮蔽為前 4 + 後 4 碼；前端回傳遮蔽值時不覆寫原 Key。
@@ -190,7 +191,7 @@ python -m backend.main
 | --- | --- | --- | --- |
 | NFR-1 | 隱私 | 原始音訊不離開本機 | ✅ STT 全在本機 |
 | NFR-2 | 隱私 | 逐字稿文字送往外部服務需由使用者明確選擇 | ⚠️ 選擇 openrouter / openai_compatible 後，摘要與問答會把逐字稿內容送到該服務 |
-| NFR-3 | 安全 | 服務僅供本機存取 | ⚠️ `app.py` 綁 127.0.0.1；直接執行 `backend.main` 預設 0.0.0.0；API 無認證、CORS `*` |
+| NFR-3 | 安全 | 服務僅供本機存取，拒絕其他網站的請求 | ✅ 跨站 HTTP / WebSocket 一律拒絕；`app.py` 綁 127.0.0.1。⚠️ 直接執行 `backend.main` 時依 `API_HOST`（預設 0.0.0.0）對區網開放，且 API 無認證 |
 | NFR-4 | 機密 | API Key 不進版控、不出現在前端 | ✅ `.env` 已列入 `.gitignore`；前端只拿到遮蔽值 |
 | NFR-5 | 延遲 | 單段轉錄推論在 GPU small 模型下 < 1 秒 | ✅ 實測平均 ~310 ms |
 | NFR-6 | 穩定 | 長時間錄音不洩漏 VRAM | ✅ small 模型 2 分鐘連續推論 VRAM 無成長（exp1 / exp4） |
@@ -205,11 +206,12 @@ python -m backend.main
 ### 7.1 已知缺陷（待修）
 1. 麥克風與系統音訊共用單一轉錄 worker，雙方同時說話時延遲累加。
 2. `GET /api/settings` 在 `.env` 缺少某 key 時顯示的預設值（如 `WHISPER_MODEL=small`、`WHISPER_DEVICE=cpu`）與實際執行用的 `config.py` 預設值（`large-v3`、`cuda`）不一致。
-3. `GET /api/meetings/{id}/download/{filename}` 未清理檔名，Windows 上可能以 `..\` 讀取 `backend/data/transcripts/` 以外的檔案（未實測）。
-4. 使用喇叭（非耳機）時，麥克風會再次收到遠端與會者的聲音，產生歸在「我」名下的重複 / 錯誤段落。
-5. `POST /api/chat` 在 async handler 內同步執行 RAG 檢索；後端啟動後第一次問答會同步載入 embedding 模型（數秒），期間後端無回應。
+3. 使用喇叭（非耳機）時，麥克風會再次收到遠端與會者的聲音，產生歸在「我」名下的重複 / 錯誤段落。
+4. `POST /api/chat` 在 async handler 內同步執行 RAG 檢索；後端啟動後第一次問答會同步載入 embedding 模型（數秒），期間後端無回應。
 
 ### 7.1a 已修正（2026-12-01，詳見 `.claude/REPORT-2026-12-01-runtime-fixes.md`）
+- 【安全】下載端點路徑跳脫（實測）：`GET /api/meetings/{id}/download/..%5C..%5C.env` 可讀到 `backend/.env`（含 API 金鑰）。所有下載 / 刪除端點改為只接受資料夾內的單一檔名（`backend/core/safe_path.py`）。
+- 【安全】CORS 為 `*`：瀏覽器中任何網頁都能讀取本服務的會議資料、發出開始錄音等請求；WebSocket 不受 CORS 限制，任何網頁都能接收即時逐字稿。改為同源檢查中介層（`backend/api/origin_guard.py`），HTTP 與 WebSocket 的跨站請求一律 403。
 - 日誌寫入會議內容：每段逐字稿全文、糾錯前後文字、提示詞回聲段落以 INFO 寫進日誌。改為只記長度 / 講者 / 耗時；新增 `test_no_content_logging.py` 以語法樹掃描所有日誌語句（CI 的關鍵字規則抓不到這類語句）。
 - Whisper 以不成對的全形括號「（」「）」代替逗號（既有資料約 5% 段落）：不成對者改為「，」，成對者保留；既有 16 段已轉換。
 - 即時糾錯從未成功：Ollama 未啟動時每段重試 3 次（約 30 秒）並洗出錯誤 log；Ollama 啟動時 qwen3.5 推理模型先輸出大量思考（實測 87 秒仍無答案）必定逾時。改用 Ollama 原生 API 並關閉思考（約 1～3 秒），連不上時暫停 60 秒且只記一次警告。

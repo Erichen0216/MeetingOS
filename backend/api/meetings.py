@@ -88,8 +88,10 @@ def download_export(meeting_id: str, filename: str):
     """下載匯出的檔案"""
     from fastapi.responses import FileResponse
     from backend.config import DATA_DIR
-    file_path = DATA_DIR / "transcripts" / filename
-    if not file_path.exists():
+    from backend.core.safe_path import safe_child
+    # 只允許 transcripts 資料夾內的單一檔名（擋下 ..\..\.env 這類跳出資料夾的路徑）
+    file_path = safe_child(DATA_DIR / "transcripts", filename)
+    if file_path is None or not file_path.is_file():
         raise HTTPException(status_code=404, detail="檔案不存在")
     return FileResponse(
         path=str(file_path),
