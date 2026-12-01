@@ -17,6 +17,7 @@ async def system_status():
         "whisper_model": recording_service.settings.whisper_model,
 
         "current_meeting_id": recording_service.current_meeting_id,
+        "recording_state": recording_service.recording_state(),  # idle | recording | paused
     }
 
 

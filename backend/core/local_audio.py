@@ -91,6 +91,7 @@ class LocalAudioCapture:
         self._mic_last_time = time.time()
         self._loopback_last_time = time.time()
         self._lock = threading.Lock()
+        self._paused = False  # 受 _lock 保護
 
         # 裝置資訊（start 後填入）
         self._mic_rate = 16000
@@ -219,6 +220,7 @@ class LocalAudioCapture:
 
         self._pa = pyaudio.PyAudio()
         self._running = True
+        self._paused = False
         self._mic_buffer = bytearray()
         self._loopback_buffer = bytearray()
         opened = {"mic": None, "loopback": None}
@@ -334,6 +336,31 @@ class LocalAudioCapture:
 
         logger.info("Local audio capture stopped.")
 
+    def pause(self):
+        """暫停收音：暫停前已收到的內容先送出轉錄，之後的聲音一律丟棄"""
+        with self._lock:
+            if self._paused:
+                return
+            self._paused = True
+            self._flush("mic")
+            self._flush("system")
+        logger.info("Local audio capture paused.")
+
+    def resume(self):
+        """繼續收音"""
+        with self._lock:
+            if not self._paused:
+                return
+            self._paused = False
+            self._mic_buffer = bytearray()
+            self._loopback_buffer = bytearray()
+            self._mic_last_time = self._loopback_last_time = time.time()
+        logger.info("Local audio capture resumed.")
+
+    @property
+    def is_paused(self) -> bool:
+        return self._paused
+
     @property
     def is_running(self) -> bool:
         return self._running
@@ -357,6 +384,8 @@ class LocalAudioCapture:
                 if frame_count % 500 == 0:
                     logger.debug(f"Mic: {frame_count} frames, buf={len(self._mic_buffer)} bytes")
                 with self._lock:
+                    if self._paused:
+                        continue  # 暫停中：照常從裝置讀出（避免舊聲音積在裝置緩衝區），但直接丟棄
                     self._mic_buffer.extend(data)
                     self._mic_last_time = time.time()
 
@@ -390,6 +419,8 @@ class LocalAudioCapture:
                 if frame_count % 500 == 0:
                     logger.debug(f"Loopback: {frame_count} frames, buf={len(self._loopback_buffer)} bytes")
                 with self._lock:
+                    if self._paused:
+                        continue  # 暫停中：照常從裝置讀出，但直接丟棄
                     self._loopback_buffer.extend(data)
                     self._loopback_last_time = time.time()
 

@@ -44,6 +44,18 @@ async def start_local_recording(body: dict = None):
     return await recording_service.start_local_recording(body)
 
 
+@router.post("/api/local-recording/pause")
+async def pause_local_recording():
+    """暫停本機錄音（暫停期間不收錄、不計入會議時間）"""
+    return await recording_service.pause_local_recording()
+
+
+@router.post("/api/local-recording/resume")
+async def resume_local_recording():
+    """繼續本機錄音"""
+    return await recording_service.resume_local_recording()
+
+
 @router.post("/api/local-recording/stop")
 async def stop_local_recording():
     """停止本機錄音"""

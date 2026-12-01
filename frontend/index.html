@@ -1328,6 +1328,12 @@ function handleWSMessage(data) {
     case 'meeting_stop':
       onMeetingStop(data);
       break;
+    case 'meeting_pause':
+      if (recording) applyPausedUI(true);   // 同步其他視窗的暫停狀態
+      break;
+    case 'meeting_resume':
+      if (recording) applyPausedUI(false);
+      break;
     case 'record_control':
       handleRecordControl(data);
       break;
@@ -1460,15 +1466,7 @@ function onMeetingStart(data) {
     document.getElementById('stopBtn').style.display = 'flex';
     document.getElementById('recStatusText').textContent = '錄製中';
 
-    timerInterval = setInterval(() => {
-      if (!paused) {
-        seconds++;
-        const h = String(Math.floor(seconds/3600)).padStart(2,'0');
-        const m = String(Math.floor((seconds%3600)/60)).padStart(2,'0');
-        const s = String(seconds%60).padStart(2,'0');
-        document.getElementById('recTimer').textContent = `${h}:${m}:${s}`;
-      }
-    }, 1000);
+    startTimer();
   }
 
   toast(`🔴 錄製開始 — ${data.channel_name || '語音頻道'}`, 'success');
@@ -1712,15 +1710,7 @@ function toggleRecord() {
   document.getElementById('pauseBtn').style.display = 'flex';
   document.getElementById('stopBtn').style.display = 'flex';
   document.getElementById('recStatusText').textContent = '錄製中';
-  timerInterval = setInterval(() => {
-    if (!paused) {
-      seconds++;
-      const h = String(Math.floor(seconds/3600)).padStart(2,'0');
-      const m = String(Math.floor((seconds%3600)/60)).padStart(2,'0');
-      const s = String(seconds%60).padStart(2,'0');
-      document.getElementById('recTimer').textContent = `${h}:${m}:${s}`;
-    }
-  }, 1000);
+  startTimer();
   toast('⏺ 錄製已開始', 'success');
 }
 
@@ -1755,26 +1745,57 @@ async function startLocalRec() {
   document.getElementById('recStatusText').textContent = '錄製中 (本機)';
 }
 
-function togglePause() {
-  paused = !paused;
+// 計時器只能有一個：開始錄製時 WebSocket 的 meeting_start 與 HTTP 回應都會觸發啟動，
+// 若各自 setInterval 會變成兩倍速，且停止時只清得掉其中一個
+function startTimer() {
+  clearInterval(timerInterval);
+  timerInterval = setInterval(() => {
+    if (!paused) {
+      seconds++;
+      const h = String(Math.floor(seconds/3600)).padStart(2,'0');
+      const m = String(Math.floor((seconds%3600)/60)).padStart(2,'0');
+      const s = String(seconds%60).padStart(2,'0');
+      document.getElementById('recTimer').textContent = `${h}:${m}:${s}`;
+    }
+  }, 1000);
+}
+
+function applyPausedUI(isPaused) {
+  paused = isPaused;
   const btn = document.getElementById('pauseBtn');
   const dot = document.getElementById('recDot');
-  if (paused) {
-    btn.textContent = '▶ 繼續';
-    dot.style.animation = 'none';
-    document.getElementById('recStatusText').textContent = '已暫停';
-    toast('⏸ 錄製已暫停');
-  } else {
-    btn.textContent = '⏸ 暫停';
-    dot.style.animation = '';
-    document.getElementById('recStatusText').textContent = '錄製中';
-    toast('▶ 錄製已繼續', 'success');
+  btn.textContent = isPaused ? '▶ 繼續' : '⏸ 暫停';
+  dot.style.animation = isPaused ? 'none' : '';
+  document.getElementById('recStatusText').textContent = isPaused ? '已暫停' : '錄製中';
+}
+
+let pauseRequestPending = false;
+async function togglePause() {
+  if (pauseRequestPending) return;  // 防止連點送出兩次
+  pauseRequestPending = true;
+  const wantPause = !paused;
+  try {
+    const r = await fetch(wantPause ? '/api/local-recording/pause' : '/api/local-recording/resume', { method: 'POST' });
+    const d = await r.json();
+    if (!d.ok) {
+      toast('❌ ' + (d.error || (wantPause ? '暫停失敗' : '繼續失敗')), 'error');
+      return;
+    }
+    applyPausedUI(wantPause);
+    toast(wantPause ? '⏸ 錄製已暫停，暫停期間不會收錄' : '▶ 錄製已繼續', wantPause ? undefined : 'success');
+  } catch (e) {
+    toast('❌ ' + (wantPause ? '暫停失敗：' : '繼續失敗：') + e.message, 'error');
+  } finally {
+    pauseRequestPending = false;
   }
 }
 
 function stopRecord() {
   recording = false; paused = false;
   clearInterval(timerInterval);
+  // 若在暫停狀態下停止，重設暫停按鈕，避免下次錄製一開始就顯示「繼續」
+  document.getElementById('pauseBtn').textContent = '⏸ 暫停';
+  document.getElementById('recDot').style.animation = '';
   document.getElementById('recDot').classList.remove('active');
   document.getElementById('recBtn').style.display = 'flex';
   document.getElementById('pauseBtn').style.display = 'none';
