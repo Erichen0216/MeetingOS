@@ -167,7 +167,7 @@ async def get_settings():
         silence_threshold_sec=float(env.get("SILENCE_THRESHOLD_SEC", "1.5")),
         max_chunk_duration_sec=float(env.get("MAX_CHUNK_DURATION_SEC", "10.0")),
 
-        enable_correction=env.get("ENABLE_CORRECTION", "True").lower() in ["true", "1", "yes"],
+        enable_correction=env.get("ENABLE_CORRECTION", "False").lower() in ["true", "1", "yes"],
         correction_provider=env.get("CORRECTION_PROVIDER", "ollama"),
         correction_model=env.get("CORRECTION_MODEL", "qwen3.5:4b"),
 
