@@ -199,6 +199,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: security-reports
+          include-hidden-files: true   # .secrets-report.json 以「.」開頭，預設不會上傳
           path: |
             .secrets-report.json
             bandit-report.json

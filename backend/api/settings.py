@@ -189,7 +189,7 @@ async def update_settings(update: SettingsUpdate):
         "audio_dir": "AUDIO_DIR",
         "transcripts_dir": "TRANSCRIPTS_DIR",
         "llm_provider": "LLM_PROVIDER",
-        "llm_api_key": "LLM_API_KEY",
+        "llm_api_key": "LLM_API_KEY",  # pragma: allowlist secret（欄位名 → 環境變數名，非金鑰）
         "llm_model": "LLM_MODEL",
         "llm_base_url": "LLM_BASE_URL",
         "whisper_model": "WHISPER_MODEL",
