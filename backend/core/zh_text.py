@@ -76,10 +76,37 @@ _FULLWIDTH_DOT_AFTER_CJK = re.compile(rf"(?<={_CJK})．")
 _SPACE_AFTER_MID_PUNCT = re.compile(rf"([，、；：])\s+(?={_CJK})")
 
 
+def _fix_stray_parens(text: str) -> str:
+    """不成對的全形括號 → 逗號
+
+    Whisper 常拿「（」或「）」當逗號用（實測約 5% 段落），例：
+    「第三段（暫停結束之後繼續討論」、「現場的媒體朋友）線上」。
+    成對的括號（例：「繁體中文（台灣）輸出」）保留。
+    """
+    if "（" not in text and "）" not in text:
+        return text
+    chars = list(text)
+    opens = []          # 尚未配對的「（」位置
+    stray = []          # 沒有配對的括號位置
+    for i, ch in enumerate(chars):
+        if ch == "（":
+            opens.append(i)
+        elif ch == "）":
+            if opens:
+                opens.pop()
+            else:
+                stray.append(i)
+    stray.extend(opens)
+    for i in stray:
+        chars[i] = "，"
+    return "".join(chars)
+
+
 def normalize_punctuation(text: str) -> str:
     """中文語境的標點轉為全形（台灣慣用）"""
     if not text:
         return text
+    text = _fix_stray_parens(text)
     text = text.translate(_SMALL_FORM_PUNCT)
     text = _HALF_PUNCT_AFTER_CJK.sub(lambda m: _HALF_TO_FULL[m.group(1)], text)
     text = _HALF_PUNCT_BEFORE_CJK.sub(lambda m: _HALF_TO_FULL[m.group(1)], text)
