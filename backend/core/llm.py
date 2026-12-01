@@ -162,7 +162,7 @@ async def correct_transcript_async(text: str) -> str:
             corrected = _finalize(resp.json().get("message", {}).get("content"))
     except httpx.ConnectError:
         _ollama_down_until = time.time() + OLLAMA_COOLDOWN_SEC
-        logger.warning(f"Ollama unreachable at {OLLAMA_BASE_URL}; transcript correction paused for {OLLAMA_COOLDOWN_SEC}s.")
+        logger.warning(f"Ollama unreachable at {OLLAMA_BASE_URL}; live correction paused for {OLLAMA_COOLDOWN_SEC}s.")
         return text
     except Exception as e:
         logger.error(f"Correction LLM error: {type(e).__name__}: {e}")
