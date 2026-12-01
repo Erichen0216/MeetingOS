@@ -107,7 +107,8 @@ graph TD
 │   │   ├── llm.py             #   LLM 供應商統一介面、摘要、糾錯、串流
 │   │   ├── rag.py             #   ChromaDB 向量 + BM25 + RRF
 │   │   ├── export.py          #   逐字稿 txt / json 匯出 + 摘要
-│   │   └── zh_text.py         #   繁體中文輸出保證：簡轉繁（OpenCC）+ 中文標點正規化
+│   │   ├── zh_text.py         #   繁體中文輸出保證：簡轉繁（OpenCC）+ 中文標點正規化
+│   │   └── timeutil.py        #   時間格式：DB 存 UTC，輸出標時區 / 換算本機時間
 │   ├── db/                    # SQLAlchemy engine / session / ORM models
 │   ├── integrations/          # 平台整合插件介面（目前僅 base.py 抽象類別）
 │   ├── schemas/               # （預留）Pydantic schemas

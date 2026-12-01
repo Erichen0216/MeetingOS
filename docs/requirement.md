@@ -148,7 +148,8 @@ python -m backend.main
 
 ### FR-4 會議管理與匯出
 - FR-4.1 會議列表（分頁）、單筆會議、完整逐字稿（`/api/meetings/*`）。
-- FR-4.2 匯出逐字稿為 `.txt` 與 `.json`，存於 `backend/data/transcripts/`，並可下載。
+- FR-4.2 匯出逐字稿為 `.txt` 與 `.json`，存於 `backend/data/transcripts/`，並可下載。檔名與檔頭時間為本機時間。
+- FR-4.4 時間格式：資料庫以 UTC 儲存；API 與 JSON 匯出一律帶時區標記（`+00:00`），由前端換算顯示為本機時間。
 - FR-4.3 匯出時附摘要：設定雲端 LLM 時由 LLM 產生（參與者發言、關鍵議題、待辦事項）；否則以本地關鍵字抽取產生。
 
 ### FR-5 AI 會議問答
@@ -203,14 +204,14 @@ python -m backend.main
 1. 麥克風與系統音訊共用單一轉錄 worker，雙方同時說話時延遲累加。
 2. `GET /api/settings` 在 `.env` 缺少某 key 時顯示的預設值（如 `WHISPER_MODEL=small`、`WHISPER_DEVICE=cpu`）與實際執行用的 `config.py` 預設值（`large-v3`、`cuda`）不一致。
 3. `GET /api/meetings/{id}/download/{filename}` 未清理檔名，Windows 上可能以 `..\` 讀取 `backend/data/transcripts/` 以外的檔案（未實測）。
-4. 時區：`started_at` / `stopped_at` 以 UTC 無時區資訊儲存，匯出檔的開始 / 結束時間與檔名顯示 UTC（台灣時間 16:40 顯示為 08:40），與會議標題（本地時間）不一致。
-5. 使用喇叭（非耳機）時，麥克風會再次收到遠端與會者的聲音，產生歸在「我」名下的重複 / 錯誤段落。
-6. `POST /api/chat` 在 async handler 內同步執行 RAG 檢索；後端啟動後第一次問答會同步載入 embedding 模型（數秒），期間後端無回應。
-7. `ENABLE_CORRECTION=True` 但 Ollama 未啟動時，每個段落都會重試 2 次後記錄錯誤（不影響轉錄，但產生大量 log 與延遲的背景任務）。
-8. 停止錄音時最後一句可能遺失（由程式碼推論，未實測）：`stop()` 先把剩餘聲音送進轉錄佇列，但緊接著取消轉錄 worker，佇列中與轉錄中的片段可能都不會被處理。
-9. Whisper 常以沒有對應右括號的全形「（」代替逗號（例：「第三段（暫停結束之後繼續討論」）。
+4. 使用喇叭（非耳機）時，麥克風會再次收到遠端與會者的聲音，產生歸在「我」名下的重複 / 錯誤段落。
+5. `POST /api/chat` 在 async handler 內同步執行 RAG 檢索；後端啟動後第一次問答會同步載入 embedding 模型（數秒），期間後端無回應。
+6. `ENABLE_CORRECTION=True` 但 Ollama 未啟動時，每個段落都會重試 2 次後記錄錯誤（不影響轉錄，但產生大量 log 與延遲的背景任務）。
+7. 停止錄音時最後一句可能遺失（由程式碼推論，未實測）：`stop()` 先把剩餘聲音送進轉錄佇列，但緊接著取消轉錄 worker，佇列中與轉錄中的片段可能都不會被處理。
+8. Whisper 常以沒有對應右括號的全形「（」代替逗號（例：「第三段（暫停結束之後繼續討論」）。
 
 ### 7.1a 已修正（2026-12-01，詳見 `.claude/REPORT-2026-12-01-runtime-fixes.md`）
+- 時區：DB 存 UTC 但輸出未標時區，前端把 16:40 的會議顯示成 08:40；匯出檔頭與檔名、前端錄影預設檔名皆為 UTC。改為 API / JSON 輸出加 `+00:00`，匯出檔與檔名用本機時間（`backend/core/timeutil.py`）。
 - 前端「暫停」只改畫面、後端照常收錄；新增後端暫停 / 繼續，時間軸扣除暫停期間。
 - 前端開始錄製時計時器被啟動兩次（兩倍速、停止後仍在跑）；在暫停狀態下停止，下次錄製按鈕仍顯示「繼續」。
 - 停止錄音時與收音執行緒競態，原生層 access violation 導致整個程序崩潰（exit 139），會議狀態卡在 `recording`。

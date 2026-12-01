@@ -9,6 +9,7 @@ from sqlalchemy import Column, String, Text, Float, DateTime, ForeignKey, Intege
 from sqlalchemy.orm import relationship
 
 from backend.db.database import Base
+from backend.core.timeutil import iso_utc
 
 
 def _uuid():
@@ -41,10 +42,10 @@ class Meeting(Base):
             "channel_id": self.channel_id,
             "channel_name": self.channel_name,
             "status": self.status,
-            "started_at": self.started_at.isoformat() if self.started_at else None,
-            "stopped_at": self.stopped_at.isoformat() if self.stopped_at else None,
+            "started_at": iso_utc(self.started_at),
+            "stopped_at": iso_utc(self.stopped_at),
             "duration_sec": self.duration_sec,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "created_at": iso_utc(self.created_at),
             "segment_count": len(self.segments) if self.segments else 0,
         }
 
@@ -77,5 +78,5 @@ class TranscriptSegment(Base):
             "time_display": f"{h:02d}:{m:02d}:{s:02d}",
             "confidence": self.confidence,
             "language": self.language,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "created_at": iso_utc(self.created_at),
         }

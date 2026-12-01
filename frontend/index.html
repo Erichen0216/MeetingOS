@@ -1745,6 +1745,12 @@ async function startLocalRec() {
   document.getElementById('recStatusText').textContent = '錄製中 (本機)';
 }
 
+// 本機時間的檔名用時間戳，格式與後端匯出檔一致：20261201_164040
+function localTimestamp(d = new Date()) {
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
 // 計時器只能有一個：開始錄製時 WebSocket 的 meeting_start 與 HTTP 回應都會觸發啟動，
 // 若各自 setInterval 會變成兩倍速，且停止時只清得掉其中一個
 function startTimer() {
@@ -2249,7 +2255,7 @@ async function startVideoRecording(sourceType, sourceName) {
 
     recorder.onstop = () => {
       const blob = new Blob(chunks, { type: 'video/webm' });
-      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const ts = localTimestamp();  // toISOString() 是 UTC，台灣時間會差 8 小時
       const defaultName = `${sourceName}_${ts}`;
 
       stream.getTracks().forEach(t => t.stop());
