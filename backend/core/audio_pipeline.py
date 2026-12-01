@@ -27,6 +27,10 @@ from backend.core.zh_text import to_traditional_transcript
 logger = logging.getLogger("meetingos.audio")
 
 
+# 佇列終止記號：stop(drain=True) 送入，worker 處理完它之前的片段後結束
+_STOP = object()
+
+
 def _normalize_for_echo(text: str) -> str:
     """只保留文字與數字（去除標點、空白），供 prompt 回聲比對"""
     return "".join(ch for ch in text if ch.isalnum())
@@ -220,17 +224,36 @@ class AudioPipeline:
         self._meeting_start_time = time.time()
         self._paused_total = 0.0
         self._pause_started = None
+        # 每場重新建立佇列：避免上一場未處理完的片段被算進這一場
+        self._queue = asyncio.Queue()
         self._loop = loop or asyncio.get_event_loop()
         self._worker_task = self._loop.create_task(self._worker())
         logger.info("AudioPipeline started.")
 
-    async def stop(self):
-        """停止管線"""
-        self._running = False
-        if self._worker_task:
-            self._worker_task.cancel()
+    async def stop(self, drain: bool = True, drain_timeout: float = 60.0):
+        """停止管線
+
+        drain=True（停止錄音）：先把佇列中剩下的片段轉錄完再停止。
+            收音模組停止時才送出的最後一段語音也在佇列裡，若直接取消 worker，
+            會議的最後一句就會遺失。
+        drain=False（關閉程式）：立即停止。
+        """
+        task = self._worker_task
+        if task and not task.done() and drain and self._loop:
+            # 終止記號用 call_soon 排入：與 push_chunk 的 call_soon_threadsafe 走同一個
+            # 先進先出佇列，保證排在收音模組停止時送出的最後片段之後
+            self._loop.call_soon(self._queue.put_nowait, _STOP)
             try:
-                await self._worker_task
+                await asyncio.wait_for(asyncio.shield(task), timeout=drain_timeout)
+            except asyncio.TimeoutError:
+                logger.warning(f"Pipeline drain timed out after {drain_timeout}s; remaining chunks dropped.")
+            except asyncio.CancelledError:
+                pass
+        self._running = False
+        if task and not task.done():
+            task.cancel()
+            try:
+                await task
             except asyncio.CancelledError:
                 pass
         logger.info("AudioPipeline stopped.")
@@ -272,12 +295,17 @@ class AudioPipeline:
     async def _worker(self):
         """背景 worker：從 queue 取出 chunk → 轉錄 → 回調"""
         logger.info("AudioPipeline worker started.")
-        while self._running:
+        while True:
             try:
                 item = await asyncio.wait_for(self._queue.get(), timeout=1.0)
             except asyncio.TimeoutError:
+                if not self._running:
+                    break
                 continue
             except asyncio.CancelledError:
+                break
+
+            if item is _STOP:  # stop(drain=True)：佇列中在它之前的片段都已處理完
                 break
 
             audio, speaker_id, speaker_name, timestamp = item  # timestamp：會議時間（秒，不含暫停）

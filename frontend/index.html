@@ -1807,15 +1807,23 @@ function stopRecord() {
   document.getElementById('pauseBtn').style.display = 'none';
   document.getElementById('stopBtn').style.display = 'none';
   document.getElementById('recStatusText').textContent = '尚未錄製';
-  toast('⏹ 錄製已停止，正在生成摘要與匯出...');
+  toast('⏹ 錄製已停止，正在處理最後的語音並生成摘要...');
 
-  // 停止本機錄音
-  fetch('/api/local-recording/stop', { method: 'POST' }).catch(() => {});
+  // 先記下這場的會議 ID：等待停止期間若又開始新的一場，currentMeetingId 會被改掉
+  const meetingId = currentMeetingId;
 
-  // 自動匯出
-  if (currentMeetingId) {
-    autoExportMeeting(currentMeetingId);
-  }
+  // 停止本機錄音：後端會先把最後一段語音轉錄完才回應，
+  // 必須等它完成再匯出，否則匯出內容會少掉最後的段落
+  (async () => {
+    try {
+      await fetch('/api/local-recording/stop', { method: 'POST' });
+    } catch (e) {
+      // 停止失敗也照樣嘗試匯出已有的內容
+    }
+    if (meetingId) {
+      autoExportMeeting(meetingId);
+    }
+  })();
 }
 
 async function autoExportMeeting(meetingId) {
