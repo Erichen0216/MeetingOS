@@ -207,6 +207,8 @@ class AudioPipeline:
         self.quality_guard = STTQualityGuard()
         self._running = False
         self._meeting_start_time: float = 0.0
+        self._paused_total: float = 0.0               # 已結束的暫停累計秒數
+        self._pause_started: Optional[float] = None   # 目前這次暫停的開始時間（None = 未暫停）
         self._queue: asyncio.Queue = asyncio.Queue()
         self._worker_task: Optional[asyncio.Task] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -216,6 +218,8 @@ class AudioPipeline:
         self.transcriber.load()
         self._running = True
         self._meeting_start_time = time.time()
+        self._paused_total = 0.0
+        self._pause_started = None
         self._loop = loop or asyncio.get_event_loop()
         self._worker_task = self._loop.create_task(self._worker())
         logger.info("AudioPipeline started.")
@@ -231,15 +235,36 @@ class AudioPipeline:
                 pass
         logger.info("AudioPipeline stopped.")
 
+    # ── 暫停 / 會議時間 ─────────────────
+    # 會議時間軸扣除暫停期間（與前端計時器一致：暫停時計時器停止）
+
+    def pause(self):
+        if self._pause_started is None:
+            self._pause_started = time.time()
+
+    def resume(self):
+        if self._pause_started is not None:
+            self._paused_total += time.time() - self._pause_started
+            self._pause_started = None
+
+    def elapsed(self, now: Optional[float] = None) -> float:
+        """會議開始至今的秒數，不含暫停期間"""
+        now = time.time() if now is None else now
+        paused = self._paused_total
+        if self._pause_started is not None:
+            paused += now - self._pause_started
+        return max(0.0, now - self._meeting_start_time - paused)
+
     def push_chunk(self, audio: np.ndarray, speaker_id: str, speaker_name: str):
         """推入音訊 chunk（非同步安全）"""
         if not self._running:
             return
         try:
             if self._loop and self._loop.is_running():
+                # 在推入當下就換算成會議時間：若在佇列中排隊時剛好暫停 / 繼續，時間戳仍正確
                 self._loop.call_soon_threadsafe(
                     self._queue.put_nowait,
-                    (audio, speaker_id, speaker_name, time.time())
+                    (audio, speaker_id, speaker_name, self.elapsed())
                 )
         except Exception as e:
             logger.warning(f"Failed to push chunk: {e}")
@@ -255,7 +280,7 @@ class AudioPipeline:
             except asyncio.CancelledError:
                 break
 
-            audio, speaker_id, speaker_name, submit_time = item
+            audio, speaker_id, speaker_name, timestamp = item  # timestamp：會議時間（秒，不含暫停）
 
             # 靜音過濾
             if self.quality_guard.is_silent(audio):
@@ -287,7 +312,7 @@ class AudioPipeline:
             text = to_traditional_transcript(text.strip())
 
             # 建構結果
-            timestamp = submit_time - self._meeting_start_time
+            # timestamp 已在 push_chunk 換算為會議時間
             result = TranscriptResult(
                 speaker_id=speaker_id,
                 speaker_name=speaker_name,

@@ -258,6 +258,59 @@ async def _start_local_recording(body: dict = None) -> dict:
     return {"ok": True, "meeting_id": current_meeting_id, "devices": opened}
 
 
+def _set_meeting_status(meeting_id: str, status: str):
+    session = get_session()
+    try:
+        meeting = session.get(Meeting, meeting_id)
+        if meeting:
+            meeting.status = status
+            session.commit()
+    except Exception as e:
+        session.rollback()
+        logger.error(f"Failed to update meeting status: {e}")
+    finally:
+        session.close()
+
+
+def recording_state() -> str:
+    """idle | recording | paused"""
+    if not local_audio or not local_audio.is_running:
+        return "idle"
+    return "paused" if local_audio.is_paused else "recording"
+
+
+async def pause_local_recording() -> dict:
+    """暫停錄音：暫停期間的聲音不收錄、不轉錄，也不計入會議時間"""
+    state = recording_state()
+    if state == "idle":
+        return {"error": "目前沒有在錄音", "ok": False}
+    if state == "paused":
+        return {"error": "已經是暫停狀態", "ok": False}
+
+    local_audio.pause()
+    audio_pipeline.pause()
+    _set_meeting_status(current_meeting_id, "paused")
+    await transcript_api.broadcast_meeting_event("meeting_pause", {"meeting_id": current_meeting_id})
+    logger.info(f"Local recording paused. Meeting: {current_meeting_id}")
+    return {"ok": True, "meeting_id": current_meeting_id}
+
+
+async def resume_local_recording() -> dict:
+    """繼續錄音"""
+    state = recording_state()
+    if state == "idle":
+        return {"error": "目前沒有在錄音", "ok": False}
+    if state == "recording":
+        return {"error": "目前不是暫停狀態", "ok": False}
+
+    audio_pipeline.resume()
+    local_audio.resume()
+    _set_meeting_status(current_meeting_id, "recording")
+    await transcript_api.broadcast_meeting_event("meeting_resume", {"meeting_id": current_meeting_id})
+    logger.info(f"Local recording resumed. Meeting: {current_meeting_id}")
+    return {"ok": True, "meeting_id": current_meeting_id}
+
+
 async def stop_local_recording() -> dict:
     """停止本機錄音"""
     global local_audio, current_meeting_id
@@ -267,6 +320,9 @@ async def stop_local_recording() -> dict:
 
     local_audio.stop()
     local_audio = None
+
+    # 會議時長 = 實際錄音時間（不含暫停，與前端計時器一致）
+    active_sec = audio_pipeline.elapsed() if audio_pipeline else None
 
     if audio_pipeline:
         await audio_pipeline.stop()
@@ -279,7 +335,9 @@ async def stop_local_recording() -> dict:
             if meeting:
                 meeting.status = "completed"
                 meeting.stopped_at = datetime.utcnow()
-                if meeting.started_at:
+                if active_sec is not None:
+                    meeting.duration_sec = round(active_sec, 1)
+                elif meeting.started_at:
                     meeting.duration_sec = round(
                         (meeting.stopped_at - meeting.started_at).total_seconds(), 1
                     )

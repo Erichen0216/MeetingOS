@@ -131,6 +131,8 @@ python -m backend.main
 - FR-1.3 兩軌各自依停頓斷句，轉為 16 kHz mono；RMS 過低的片段直接丟棄。
 - FR-1.4 停止錄音時等待收音執行緒結束、送出剩餘緩衝，將會議狀態設為 `completed` 並記錄 `stopped_at` 與 `duration_sec`（`POST /api/local-recording/stop`）。
 - FR-1.5 同一時間只允許一場錄音（含「載入模型中」重複按開始）。
+- FR-1.6 暫停 / 繼續（`POST /api/local-recording/pause`、`/resume`）：暫停前已收到的語音先送出轉錄，暫停期間的聲音不收錄；會議狀態改為 `paused` 並廣播 `meeting_pause` / `meeting_resume`；`/api/status` 回報 `recording_state`（idle / recording / paused）。
+- FR-1.7 會議時間軸不含暫停期間：逐字稿時間戳與 `duration_sec` 皆扣除暫停時間，與前端計時器一致。
 
 ### FR-2 即時轉錄
 - FR-2.1 以 Faster-Whisper 轉錄每個片段，GPU 同一時間只跑一個推論。
@@ -202,12 +204,15 @@ python -m backend.main
 2. `GET /api/settings` 在 `.env` 缺少某 key 時顯示的預設值（如 `WHISPER_MODEL=small`、`WHISPER_DEVICE=cpu`）與實際執行用的 `config.py` 預設值（`large-v3`、`cuda`）不一致。
 3. `GET /api/meetings/{id}/download/{filename}` 未清理檔名，Windows 上可能以 `..\` 讀取 `backend/data/transcripts/` 以外的檔案（未實測）。
 4. 時區：`started_at` / `stopped_at` 以 UTC 無時區資訊儲存，匯出檔的開始 / 結束時間與檔名顯示 UTC（台灣時間 16:40 顯示為 08:40），與會議標題（本地時間）不一致。
-5. 前端「暫停」按鈕只改變畫面狀態，後端仍持續收音與轉錄。
-6. 使用喇叭（非耳機）時，麥克風會再次收到遠端與會者的聲音，產生歸在「我」名下的重複 / 錯誤段落。
-7. `POST /api/chat` 在 async handler 內同步執行 RAG 檢索；後端啟動後第一次問答會同步載入 embedding 模型（數秒），期間後端無回應。
-8. `ENABLE_CORRECTION=True` 但 Ollama 未啟動時，每個段落都會重試 2 次後記錄錯誤（不影響轉錄，但產生大量 log 與延遲的背景任務）。
+5. 使用喇叭（非耳機）時，麥克風會再次收到遠端與會者的聲音，產生歸在「我」名下的重複 / 錯誤段落。
+6. `POST /api/chat` 在 async handler 內同步執行 RAG 檢索；後端啟動後第一次問答會同步載入 embedding 模型（數秒），期間後端無回應。
+7. `ENABLE_CORRECTION=True` 但 Ollama 未啟動時，每個段落都會重試 2 次後記錄錯誤（不影響轉錄，但產生大量 log 與延遲的背景任務）。
+8. 停止錄音時最後一句可能遺失（由程式碼推論，未實測）：`stop()` 先把剩餘聲音送進轉錄佇列，但緊接著取消轉錄 worker，佇列中與轉錄中的片段可能都不會被處理。
+9. Whisper 常以沒有對應右括號的全形「（」代替逗號（例：「第三段（暫停結束之後繼續討論」）。
 
 ### 7.1a 已修正（2026-12-01，詳見 `.claude/REPORT-2026-12-01-runtime-fixes.md`）
+- 前端「暫停」只改畫面、後端照常收錄；新增後端暫停 / 繼續，時間軸扣除暫停期間。
+- 前端開始錄製時計時器被啟動兩次（兩倍速、停止後仍在跑）；在暫停狀態下停止，下次錄製按鈕仍顯示「繼續」。
 - 停止錄音時與收音執行緒競態，原生層 access violation 導致整個程序崩潰（exit 139），會議狀態卡在 `recording`。
 - 停止錄音未記錄 `stopped_at` / `duration_sec`（寫到不存在的欄位 `ended_at`）。
 - 設定檔裝置 index 失效時兩軌都開不起來，API 仍回傳 `ok: true`；自動選擇挑到虛擬裝置 / 螢幕音訊。

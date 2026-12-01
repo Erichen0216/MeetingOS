@@ -148,3 +148,43 @@ class TestPromptEcho:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestPipelineMeetingTime:
+    """會議時間軸：暫停期間不計入"""
+
+    def _pipeline(self, start):
+        from backend.config import Settings
+        from backend.core.audio_pipeline import AudioPipeline
+        p = AudioPipeline(Settings(whisper_device="cpu"))
+        p._meeting_start_time = start
+        return p
+
+    def test_elapsed_without_pause(self):
+        p = self._pipeline(1000.0)
+        assert p.elapsed(now=1030.0) == 30.0
+
+    def test_elapsed_excludes_pause(self, monkeypatch):
+        import backend.core.audio_pipeline as ap
+        clock = {"t": 1010.0}
+        monkeypatch.setattr(ap.time, "time", lambda: clock["t"])
+        p = self._pipeline(1000.0)
+        p.pause()                                   # 第 10 秒暫停
+        clock["t"] = 1040.0
+        assert p.elapsed() == 10.0                  # 暫停中時間停住
+        p.resume()                                  # 暫停 30 秒後繼續
+        clock["t"] = 1045.0
+        assert p.elapsed() == 15.0                  # 10 + 5，不含暫停的 30 秒
+
+    def test_multiple_pauses_and_idempotent_calls(self, monkeypatch):
+        import backend.core.audio_pipeline as ap
+        clock = {"t": 1000.0}
+        monkeypatch.setattr(ap.time, "time", lambda: clock["t"])
+        p = self._pipeline(1000.0)
+        for pause_at, resume_at in [(1005.0, 1015.0), (1020.0, 1050.0)]:
+            clock["t"] = pause_at
+            p.pause(); p.pause()                    # 重複呼叫不重算
+            clock["t"] = resume_at
+            p.resume(); p.resume()
+        clock["t"] = 1060.0
+        assert p.elapsed() == 20.0                  # 60 秒 - 暫停 10 - 暫停 30
