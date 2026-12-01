@@ -16,6 +16,7 @@ from typing import List, Optional
 from backend.config import DATA_DIR
 from backend.db.database import get_session
 from backend.db.models import Meeting, TranscriptSegment
+from backend.core.timeutil import iso_utc, to_local
 
 logger = logging.getLogger("meetingos.export")
 
@@ -56,7 +57,7 @@ def export_transcript(meeting_id: str) -> Optional[dict]:
 
         # 檔名
         channel = meeting.channel_name or "meeting"
-        ts = (meeting.started_at or datetime.utcnow()).strftime("%Y%m%d_%H%M%S")
+        ts = (to_local(meeting.started_at) or datetime.now()).strftime("%Y%m%d_%H%M%S")  # 檔名用本機時間
         base_name = f"{channel}_{ts}"
 
         # ── 產生 TXT ─────────────────────
@@ -67,8 +68,8 @@ def export_transcript(meeting_id: str) -> Optional[dict]:
         lines.append(f"會議名稱：{meeting.title}")
         channel_display = {"local": "本機錄音"}.get(meeting.channel_name, meeting.channel_name) or "無"
         lines.append(f"頻道：{channel_display}")
-        lines.append(f"開始時間：{meeting.started_at.strftime('%Y/%m/%d %H:%M:%S') if meeting.started_at else '無'}")
-        lines.append(f"結束時間：{meeting.stopped_at.strftime('%Y/%m/%d %H:%M:%S') if meeting.stopped_at else '無'}")
+        lines.append(f"開始時間：{to_local(meeting.started_at).strftime('%Y/%m/%d %H:%M:%S') if meeting.started_at else '無'}")
+        lines.append(f"結束時間：{to_local(meeting.stopped_at).strftime('%Y/%m/%d %H:%M:%S') if meeting.stopped_at else '無'}")
         lines.append(f"時長：{_fmt_time(meeting.duration_sec or 0)}")
         lines.append(f"總段數：{len(segments)}")
         lines.append(f"───────────────────────────────────────")
@@ -96,8 +97,8 @@ def export_transcript(meeting_id: str) -> Optional[dict]:
                 "title": meeting.title,
                 "channel_name": meeting.channel_name,
                 "platform": meeting.platform,
-                "started_at": meeting.started_at.isoformat() if meeting.started_at else None,
-                "stopped_at": meeting.stopped_at.isoformat() if meeting.stopped_at else None,
+                "started_at": iso_utc(meeting.started_at),
+                "stopped_at": iso_utc(meeting.stopped_at),
                 "duration_sec": meeting.duration_sec,
             },
             "summary": summary,

@@ -13,6 +13,7 @@ from backend.core.llm import chat_with_context, stream_chat_with_context
 from backend.core.rag import build_rag_context, query_segments, index_meeting, reindex_all, get_stats
 from backend.db.database import get_session
 from backend.db.models import Meeting
+from backend.core.timeutil import iso_utc
 
 logger = logging.getLogger("meetingos.chat")
 
@@ -148,7 +149,7 @@ async def list_meetings_for_chat():
                     "title": m.title,
                     "channel_name": m.channel_name,
                     "status": m.status,
-                    "started_at": m.started_at.isoformat() if m.started_at else None,
+                    "started_at": iso_utc(m.started_at),
                     "duration_sec": m.duration_sec,
                     "segment_count": len(m.segments) if m.segments else 0,
                 }
