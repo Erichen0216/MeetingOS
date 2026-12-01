@@ -140,7 +140,7 @@ class WhisperTranscriber:
         for seg in segments:
             # 低音量 / 雜訊片段時 Whisper 常把 initial_prompt 原樣吐出來當逐字稿
             if prompt and is_prompt_echo(seg.text, prompt):
-                logger.info(f"Dropped prompt-echo segment: {seg.text.strip()}")
+                logger.info(f"Dropped prompt-echo segment ({len(seg.text.strip())} chars)")
                 continue
             text_parts.append(seg.text)
             log_probs.append(seg.avg_logprob)
@@ -172,7 +172,7 @@ class WhisperTranscriber:
                 text, lp, detected = self._transcribe_single(audio, lang)
                 if not text:
                     continue
-                logger.debug(f"  [{lang}] logprob={lp:.3f} text={text[:40]}")
+                logger.debug(f"  [{lang}] logprob={lp:.3f} chars={len(text)}")
                 if lp > best_lp:
                     best_text, best_lp, best_lang = text, lp, detected
 
@@ -351,7 +351,7 @@ class AudioPipeline:
                 inference_ms=round(inference_ms, 1),
             )
 
-            logger.info(f"[{timestamp:.1f}s] {speaker_name}: {text.strip()}")
+            logger.info(f"[{timestamp:.1f}s] {speaker_name}: {len(text.strip())} chars, {inference_ms:.0f} ms")
 
             # 回調
             if self.on_transcript:

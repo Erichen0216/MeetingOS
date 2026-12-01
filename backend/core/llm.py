@@ -171,13 +171,14 @@ async def correct_transcript_async(text: str) -> str:
     if not corrected:
         return text
     # 簡單防護：如果模型回覆了一大段話（例如 "這句話沒有錯字"），就放棄替換
+    # 日誌只記長度，不記內容（會議內容不得寫入日誌）
     if len(corrected) > len(text) * 2 + 10:
-        logger.info(f"✨ 糾錯放棄 (長度異常): [{text}] -> [{corrected}]")
+        logger.info(f"✨ 糾錯放棄（長度異常）：{len(text)} → {len(corrected)} 字")
         return text
     if corrected != text:
-        logger.info(f"✨ 糾錯成功: [{text}] -> [{corrected}]")
+        logger.info(f"✨ 糾錯成功：{len(text)} → {len(corrected)} 字")
     else:
-        logger.info(f"✨ 糾錯跳過 (無變更): [{text}]")
+        logger.info(f"✨ 糾錯跳過（無變更）：{len(text)} 字")
     return corrected
 
 def _call_llm_chat(provider: str, api_key: str, model: str, system_prompt: str, messages: List[Dict[str, str]], base_url: str = "") -> str:

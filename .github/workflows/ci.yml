@@ -64,7 +64,7 @@ jobs:
               pytest backend/tests/test_llm.py backend/tests/test_zh_text.py -v --tb=short --cov=backend.core.llm --cov=backend.core.zh_text --cov-report=html
               ;;
             log-sanitizer)
-              pytest backend/tests/test_log_sanitizer.py -v --tb=short
+              pytest backend/tests/test_log_sanitizer.py backend/tests/test_no_content_logging.py -v --tb=short
               ;;
           esac
 
@@ -155,7 +155,7 @@ jobs:
           pip install pytest
           # 如果有 log_validation 測試腳本就執行
           if [ -f backend/tests/test_log_sanitizer.py ]; then
-            python -m pytest backend/tests/test_log_sanitizer.py -v --tb=short
+            python -m pytest backend/tests/test_log_sanitizer.py backend/tests/test_no_content_logging.py -v --tb=short
           else
             echo "⚠️ test_log_sanitizer.py 尚未建立，跳過 log 輸出驗證"
           fi
