@@ -1,0 +1,322 @@
+# MeetingOS CI Pipeline
+# 觸發條件：push 到 main/dev 或 Pull Request
+# 包含：單元/整合測試 + PII 洩漏掃描 + 安全靜態分析
+
+name: MeetingOS CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.11"
+  DEPLOY_MODE: "standalone"
+  DB_BACKEND: "sqlite"
+  LLM_BACKEND: "ollama"
+  AUTH_MODE: "local"
+
+# 同一 branch 新 push 時取消舊的 CI run，節省資源
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ═══════════════════════════════════════════════════════════
+  # Job 1: 單元 + 整合測試
+  # ═══════════════════════════════════════════════════════════
+  test:
+    name: "🧪 Tests"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false  # 一個 group 失敗不影響其他 group 繼續跑
+      matrix:
+        # 只列出目前存在的測試檔。設計書規劃中的 encryption / rag / session /
+        # api / discord 測試尚未實作，建立後再加回對應 group。
+        test-group:
+          - audio
+          - llm
+          - log-sanitizer
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install -r backend/requirements.txt
+          pip install -r backend/requirements-dev.txt
+
+      # 從 repo 根目錄執行：程式碼一律以 `backend.` 為 import 前綴
+      - name: Run tests — ${{ matrix.test-group }}
+        run: |
+          case "${{ matrix.test-group }}" in
+            audio)
+              pytest backend/tests/test_audio_pipeline.py -v --tb=short --cov=backend.core.audio_pipeline --cov=backend.core.stt_quality_guard --cov-report=html
+              ;;
+            llm)
+              pytest backend/tests/test_llm.py backend/tests/test_zh_text.py -v --tb=short --cov=backend.core.llm --cov=backend.core.zh_text --cov-report=html
+              ;;
+            log-sanitizer)
+              pytest backend/tests/test_log_sanitizer.py -v --tb=short
+              ;;
+          esac
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.test-group }}
+          path: htmlcov/
+
+  # ═══════════════════════════════════════════════════════════
+  # Job 2: PII 洩漏掃描
+  # ═══════════════════════════════════════════════════════════
+  pii-scan:
+    name: "🔒 PII Leak Scan"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install scan tools
+        run: pip install detect-secrets bandit
+
+      # ── 1. 硬編碼秘密掃描（API keys, passwords 等）────────
+      - name: "Scan: Hardcoded secrets"
+        run: |
+          detect-secrets scan \
+            --exclude-files '\.env\.example$' \
+            --exclude-files 'requirements.*\.txt$' \
+            --exclude-files '\.lock$' \
+            > .secrets-report.json
+          
+          # 如果發現 secrets 就失敗
+          python -c "
+          import json
+          with open('.secrets-report.json') as f:
+              report = json.load(f)
+          results = report.get('results', {})
+          total = sum(len(v) for v in results.values())
+          if total > 0:
+              print(f'❌ 發現 {total} 個潛在洩漏:')
+              for file, secrets in results.items():
+                  for s in secrets:
+                      print(f'  {file}:{s[\"line_number\"]} — {s[\"type\"]}')
+              exit(1)
+          else:
+              print('✅ 未發現硬編碼秘密')
+          "
+
+      # ── 2. 原始碼 PII 模式掃描 ───────────────────────────
+      - name: "Scan: PII patterns in source"
+        run: |
+          echo "=== 掃描可能洩漏 PII 的 log 語句 ==="
+          
+          # 檢查是否有直接 log 敏感欄位（不經過 sanitizer）
+          PII_PATTERNS=(
+            'logger\.\w+\(.*\b(transcript|passphrase|password)\b'
+            'print\(.*\b(transcript|password|secret_key)\b'
+            'f".*{.*\b(passphrase|password|secret)\b.*}"'
+            'PRAGMA key.*f["\x27]'
+          )
+          
+          FOUND=0
+          for pattern in "${PII_PATTERNS[@]}"; do
+            MATCHES=$(grep -rnE "$pattern" backend/ --include="*.py" || true)
+            if [ -n "$MATCHES" ]; then
+              echo "❌ 發現潛在 PII 洩漏模式: $pattern"
+              echo "$MATCHES"
+              FOUND=1
+            fi
+          done
+          
+          if [ $FOUND -eq 1 ]; then
+            echo ""
+            echo "⚠️ 請確認上述位置是否已套用 PIISanitizer，或改用 [REDACTED] 替代"
+            exit 1
+          else
+            echo "✅ 未發現直接 log PII 的模式"
+          fi
+
+      # ── 3. Log 輸出驗證（模擬運行後檢查 log 內容）─────────
+      - name: "Scan: Log output validation"
+        run: |
+          pip install pytest
+          # 如果有 log_validation 測試腳本就執行
+          if [ -f backend/tests/test_log_sanitizer.py ]; then
+            python -m pytest backend/tests/test_log_sanitizer.py -v --tb=short
+          else
+            echo "⚠️ test_log_sanitizer.py 尚未建立，跳過 log 輸出驗證"
+          fi
+
+      # ── 4. Python 安全漏洞靜態分析 ───────────────────────
+      - name: "Scan: Security static analysis (Bandit)"
+        run: |
+          bandit -r backend/ \
+            -x backend/tests \
+            -f json \
+            -o bandit-report.json \
+            --severity-level medium \
+            || true
+          
+          python -c "
+          import json
+          with open('bandit-report.json') as f:
+              report = json.load(f)
+          
+          high = [r for r in report.get('results', []) if r['issue_severity'] == 'HIGH']
+          medium = [r for r in report.get('results', []) if r['issue_severity'] == 'MEDIUM']
+          
+          print(f'🔍 Bandit 掃描結果: {len(high)} HIGH, {len(medium)} MEDIUM')
+          
+          if high:
+              print('\\n❌ HIGH severity issues:')
+              for r in high:
+                  print(f'  {r[\"filename\"]}:{r[\"line_number\"]} — {r[\"issue_text\"]}')
+              exit(1)
+          
+          if medium:
+              print('\\n⚠️ MEDIUM severity issues (non-blocking):')
+              for r in medium:
+                  print(f'  {r[\"filename\"]}:{r[\"line_number\"]} — {r[\"issue_text\"]}')
+          
+          print('\\n✅ 無 HIGH severity 安全問題')
+          "
+
+      - name: Upload security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-reports
+          path: |
+            .secrets-report.json
+            bandit-report.json
+
+  # ═══════════════════════════════════════════════════════════
+  # Job 3: ChromaDB 明文洩漏檢查
+  # ═══════════════════════════════════════════════════════════
+  vector-encryption-audit:
+    name: "🛡️ Vector Store Audit"
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          pip install -r backend/requirements.txt
+
+      - name: "Audit: ChromaDB document encryption"
+        run: |
+          python -c "
+          # 驗證 EncryptedVectorStore 的 document 欄位是否為密文
+          # 此腳本會在 CI 環境中模擬寫入 → 讀取 raw parquet → 確認無明文
+          
+          import sys
+          try:
+              from backend.tests.test_encrypted_vector import test_documents_are_encrypted
+              test_documents_are_encrypted()
+              print('✅ ChromaDB documents 全部加密')
+          except ImportError:
+              print('⚠️ test_encrypted_vector 尚未建立，跳過')
+          except AssertionError as e:
+              print(f'❌ 發現明文 document: {e}')
+              sys.exit(1)
+          "
+
+  # ═══════════════════════════════════════════════════════════
+  # Job 4: OpenAPI Spec 產生 + 驗證
+  # ═══════════════════════════════════════════════════════════
+  api-docs:
+    name: "📄 API Docs"
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          pip install -r backend/requirements.txt
+
+      - name: Generate OpenAPI spec
+        run: |
+          python -c "
+          from backend.main import app
+          import json
+          
+          spec = app.openapi()
+          
+          # 驗證所有 endpoint 都有 response model
+          paths = spec.get('paths', {})
+          missing = []
+          for path, methods in paths.items():
+              for method, detail in methods.items():
+                  if method in ('get', 'post', 'put', 'delete'):
+                      responses = detail.get('responses', {})
+                      if '200' in responses:
+                          content = responses['200'].get('content', {})
+                          if not content:
+                              missing.append(f'{method.upper()} {path}')
+          
+          if missing:
+              print('⚠️ 以下 endpoint 缺少 response schema:')
+              for m in missing:
+                  print(f'  - {m}')
+          
+          with open('openapi.json', 'w', encoding='utf-8') as f:
+              json.dump(spec, f, ensure_ascii=False, indent=2)
+          
+          print(f'✅ OpenAPI spec 已產生 ({len(paths)} endpoints)')
+          "
+
+      - name: Upload OpenAPI spec
+        uses: actions/upload-artifact@v4
+        with:
+          name: openapi-spec
+          path: openapi.json
+
+  # ═══════════════════════════════════════════════════════════
+  # Job 5: PR 狀態彙總（Branch Protection 只需 gate 這個）
+  # ═══════════════════════════════════════════════════════════
+  ci-status:
+    name: "✅ CI Status"
+    runs-on: ubuntu-latest
+    needs: [test, pii-scan, vector-encryption-audit, api-docs]
+    if: always()
+    steps:
+      - name: Check all jobs
+        run: |
+          echo "Test:        ${{ needs.test.result }}"
+          echo "PII Scan:    ${{ needs.pii-scan.result }}"
+          echo "Vector Audit: ${{ needs.vector-encryption-audit.result }}"
+          echo "API Docs:    ${{ needs.api-docs.result }}"
+          
+          if [[ "${{ needs.test.result }}" == "failure" ]] || \
+             [[ "${{ needs.pii-scan.result }}" == "failure" ]] || \
+             [[ "${{ needs.vector-encryption-audit.result }}" == "failure" ]]; then
+            echo "❌ CI 失敗"
+            exit 1
+          fi
+          
+          echo "✅ 所有檢查通過"

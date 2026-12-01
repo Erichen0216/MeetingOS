@@ -1,0 +1,221 @@
+"""
+LLM 核心介面 — 與 OpenAI / Gemini 互動
+提供自動摘要與對話助手的功能
+"""
+import logging
+import re
+from typing import List, Dict, Optional
+import openai
+
+from backend.config import load_settings
+from backend.core.zh_text import to_traditional
+
+logger = logging.getLogger("meetingos.llm")
+
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+
+
+def _strip_think(text: Optional[str]) -> str:
+    """移除推理模型（MiniMax-M2、qwen3 等）輸出中的 <think>…</think> 思考鏈。
+
+    串流路徑在 stream_chat_with_context 內另行處理；這裡處理非串流回覆
+    （會議摘要、一般問答、即時糾錯）。未閉合的 <think>（輸出被截斷）之後全部捨棄。
+    """
+    if not text:
+        return ""
+    text = _THINK_BLOCK_RE.sub("", text)
+    if "<think>" in text:
+        text = text.split("<think>")[0]
+    return text.strip()
+
+
+# 所有提示詞共用的輸出語言規則（模型不一定遵守，輸出端另以 _finalize 轉換保底）
+ZH_TW_RULE = "請一律使用繁體中文（台灣）回答，不可使用簡體字；人名、專有名詞與英文原文可保留原樣。"
+
+
+def _finalize(text: Optional[str]) -> str:
+    """非串流 LLM 回覆後處理：移除思考鏈 + 保證繁體中文"""
+    return to_traditional(_strip_think(text))
+
+
+def _get_openai_client(api_key: str, base_url: Optional[str] = None):
+    return openai.OpenAI(api_key=api_key, base_url=base_url if base_url else None)
+
+def generate_llm_summary(text: str) -> Optional[str]:
+    """使用設定中的 LLM 產生會議摘要"""
+    settings = load_settings()
+    provider = settings.__dict__.get("llm_provider", "extractive")
+    api_key = settings.__dict__.get("llm_api_key", "")
+    model = settings.__dict__.get("llm_model", "openai/gpt-4o-mini")
+    base_url = settings.__dict__.get("llm_base_url", "")
+
+    if provider == "extractive" or not api_key:
+        return None  # 退回使用內建 extractive 方法
+
+    prompt = f"""請以結構化的方式對以下會議逐字稿進行摘要。
+包含以下區塊：
+1. 【參與者發言摘要】簡述每位講者的核心立場或主要發言重點。
+2. 【關鍵議題】討論過的重要議題與結論。
+3. 【待辦事項】如果有提到的後續行動、負責人與時間。
+
+{ZH_TW_RULE}
+
+會議逐字稿：
+{text}
+"""
+
+    return _call_llm(provider, api_key, model, prompt, base_url)
+
+def chat_with_context(messages: List[Dict[str, str]], context_text: str) -> str:
+    """提供背景對話上下文讓 AI 助手回答問題"""
+    settings = load_settings()
+    provider = settings.__dict__.get("llm_provider", "extractive")
+    api_key = settings.__dict__.get("llm_api_key", "")
+    model = settings.__dict__.get("llm_model", "openai/gpt-4o-mini")
+    base_url = settings.__dict__.get("llm_base_url", "")
+
+    if not api_key or provider == "extractive":
+        return "⚠️ 請先至設定面板填寫 API Key 並選擇模型以啟用 AI 助手功能。"
+
+    system_prompt = f"""你是一個會議 AI 助手。以下是本次會議的即時逐字稿上下文：
+---
+{context_text}
+---
+請根據上述上下文，簡潔、精準地回答使用者的問題。如果逐字稿中沒有相關資訊，請誠實告知。
+{ZH_TW_RULE}"""
+
+    return _call_llm_chat(provider, api_key, model, system_prompt, messages, base_url)
+
+def _call_llm(provider: str, api_key: str, model: str, prompt: str, base_url: str = "") -> str:
+    if provider in ["openrouter", "openai_compatible"]:
+        actual_base_url = OPENROUTER_BASE_URL if provider == "openrouter" else base_url
+        client = _get_openai_client(api_key, actual_base_url)
+        resp = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3
+        )
+        return _finalize(resp.choices[0].message.content)
+    elif provider == "ollama":
+        client = openai.OpenAI(api_key="ollama", base_url="http://localhost:11434/v1")
+        resp = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.1
+        )
+        return _finalize(resp.choices[0].message.content)
+    return ""
+
+async def correct_transcript_async(text: str) -> str:
+    """非同步呼叫本地 LLM 進行逐字稿糾錯"""
+    settings = load_settings()
+    provider = settings.__dict__.get("correction_provider", "ollama")
+    model = settings.__dict__.get("correction_model", "qwen3.5:4b")
+    
+    prompt = f"""你是一個專業的語音辨識糾錯引擎。
+任務：修正以下逐字稿中的同音錯字或不通順的詞彙。
+規則：
+1. 絕對不要加上任何解釋、問候語或引號。
+2. 盡量保持原意與原說話風格，僅修正明顯錯字。
+3. 若無明顯錯字，請直接回傳原句。
+4. 輸出必須是繁體中文（台灣），不可使用簡體字。
+
+原始逐字稿：
+{text}"""
+
+    # 使用 AsyncOpenAI 避免阻塞，並設定 10 秒超時，避免 CPU 模式卡死
+    if provider == "ollama":
+        client = openai.AsyncOpenAI(api_key="ollama", base_url="http://localhost:11434/v1", timeout=10.0)
+        try:
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.1
+            )
+            corrected = _finalize(resp.choices[0].message.content)
+            # 簡單防護：如果模型回覆了一大段話（例如 "這句話沒有錯字"），就放棄替換
+            if len(corrected) > len(text) * 2 + 10:
+                logger.info(f"✨ 糾錯放棄 (長度異常): [{text}] -> [{corrected}]")
+                return text
+                
+            if corrected != text:
+                logger.info(f"✨ 糾錯成功: [{text}] -> [{corrected}]")
+            else:
+                logger.info(f"✨ 糾錯跳過 (無變更): [{text}]")
+                
+            return corrected
+        except Exception as e:
+            logger.error(f"Correction LLM error: {e}")
+            return text
+    return text
+
+def _call_llm_chat(provider: str, api_key: str, model: str, system_prompt: str, messages: List[Dict[str, str]], base_url: str = "") -> str:
+    if provider in ["openrouter", "openai_compatible"]:
+        actual_base_url = OPENROUTER_BASE_URL if provider == "openrouter" else base_url
+        client = _get_openai_client(api_key, actual_base_url)
+        api_messages = [{"role": "system", "content": system_prompt}]
+        for m in messages:
+            api_messages.append({"role": m["role"], "content": m["content"]})
+            
+        resp = client.chat.completions.create(
+            model=model,
+            messages=api_messages,
+            temperature=0.5
+        )
+        return _finalize(resp.choices[0].message.content)
+    return "⚠️ 不支援的 LLM 供應商設定，請至設定面板重新選擇。"
+
+# ── Streaming Chat ────────────────────
+
+def stream_chat_with_context(messages: List[Dict[str, str]], context_text: str):
+    """Streaming generator — 逐 chunk 產生 LLM 回覆，用於 SSE"""
+    settings = load_settings()
+    provider = settings.__dict__.get("llm_provider", "extractive")
+    api_key = settings.__dict__.get("llm_api_key", "")
+    model = settings.__dict__.get("llm_model", "openai/gpt-4o-mini")
+    base_url = settings.__dict__.get("llm_base_url", "")
+
+    if not api_key or provider == "extractive":
+        yield "⚠️ 請先至設定面板填寫 API Key 並選擇非 Extractive 引擎。"
+        return
+
+    system_prompt = f"""你是一個會議 AI 助手。以下是從會議記錄中檢索出的相關段落：
+---
+{context_text}
+---
+請根據上述上下文，簡潔、精準地回答使用者的問題。如果沒有相關資訊，請誠實告知。
+{ZH_TW_RULE}"""
+
+    if provider in ["openrouter", "openai_compatible"]:
+        actual_base_url = OPENROUTER_BASE_URL if provider == "openrouter" else base_url
+        client = _get_openai_client(api_key, actual_base_url)
+        api_messages = [{"role": "system", "content": system_prompt}]
+        for m in messages:
+            api_messages.append({"role": m["role"], "content": m["content"]})
+
+        stream = client.chat.completions.create(
+            model=model,
+            messages=api_messages,
+            temperature=0.5,
+            stream=True,
+        )
+        in_think = False
+        for chunk in stream:
+            delta = chunk.choices[0].delta if chunk.choices else None
+            if delta and delta.content:
+                text = delta.content
+                # 處理可能的思考鏈
+                if "<think>" in text:
+                    in_think = True
+                    text = text.split("<think>")[0]
+                if "</think>" in text:
+                    in_think = False
+                    text = text.split("</think>")[-1]
+                if not in_think and text.strip():
+                    # 逐 chunk 轉繁體（跨 chunk 的詞組無法整體判斷，以提示詞要求繁體為主、此處保底）
+                    yield to_traditional(text)
+    else:
+        yield "⚠️ 不支援的 LLM 供應商設定，請至設定面板重新選擇。"
+

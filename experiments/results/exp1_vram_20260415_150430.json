@@ -1,0 +1,231 @@
+{
+  "system_info": {
+    "timestamp": "2026-04-15T15:01:12.132331",
+    "cpu_cores": 20,
+    "ram_total_gb": 15.6,
+    "ram_available_gb": 4.8,
+    "gpu_name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+    "vram_total": "6141 MiB",
+    "vram_used": "1087 MiB",
+    "vram_free": "4834 MiB",
+    "driver": "595.97"
+  },
+  "tests": [
+    {
+      "model": "whisper-tiny",
+      "status": "OK",
+      "load_time_sec": 1.35,
+      "vram_baseline_mb": 1016.0,
+      "vram_after_load_mb": 1183.0,
+      "vram_after_infer_mb": 1223.0,
+      "vram_model_mb": 207.0,
+      "inference_avg_ms": 184.5,
+      "inference_times_ms": [
+        443.7,
+        66.2,
+        43.6
+      ],
+      "sample_output": "(empty)",
+      "vram_after_cleanup_mb": 1100.0,
+      "vram_released_mb": 123.0
+    },
+    {
+      "model": "whisper-small",
+      "status": "OK",
+      "load_time_sec": 1.02,
+      "vram_baseline_mb": 1164.0,
+      "vram_after_load_mb": 1750.0,
+      "vram_after_infer_mb": 1771.0,
+      "vram_model_mb": 607.0,
+      "inference_avg_ms": 310.1,
+      "inference_times_ms": [
+        438.3,
+        249.1,
+        242.9
+      ],
+      "sample_output": "字幕by索兰娅",
+      "vram_after_cleanup_mb": 1210.0,
+      "vram_released_mb": 561.0
+    },
+    {
+      "model": "whisper-medium",
+      "status": "OK",
+      "load_time_sec": 2.62,
+      "vram_baseline_mb": 1219.0,
+      "vram_after_load_mb": 3074.0,
+      "vram_after_infer_mb": 3150.0,
+      "vram_model_mb": 1931.0,
+      "inference_avg_ms": 505.4,
+      "inference_times_ms": [
+        566.7,
+        479.3,
+        470.3
+      ],
+      "sample_output": "by bwd6",
+      "vram_after_cleanup_mb": 1148.0,
+      "vram_released_mb": 2002.0
+    },
+    {
+      "model": "whisper-large-v3",
+      "status": "OK",
+      "load_time_sec": 5.02,
+      "vram_baseline_mb": 1143.0,
+      "vram_after_load_mb": 4915.0,
+      "vram_after_infer_mb": 5050.0,
+      "vram_model_mb": 3907.0,
+      "inference_avg_ms": 477.4,
+      "inference_times_ms": [
+        464.1,
+        460.4,
+        507.6
+      ],
+      "sample_output": "(empty)",
+      "vram_after_cleanup_mb": 1159.0,
+      "vram_released_mb": 3891.0
+    },
+    {
+      "test": "sustained-small",
+      "status": "OK",
+      "duration_min": 2.0,
+      "total_inferences": 595,
+      "vram_baseline_mb": 1147.0,
+      "vram_after_load_mb": 1723.0,
+      "vram_model_mb": 576.0,
+      "vram_max_mb": 1857.0,
+      "vram_leak_mb": -29.0,
+      "avg_inference_ms": 190,
+      "vram_timeline_sampled": [
+        {
+          "elapsed_sec": 1.2,
+          "vram_mb": 1800.0,
+          "inf_ms": 213
+        },
+        {
+          "elapsed_sec": 2.5,
+          "vram_mb": 1795.0,
+          "inf_ms": 215
+        },
+        {
+          "elapsed_sec": 3.6,
+          "vram_mb": 1857.0,
+          "inf_ms": 217
+        },
+        "...",
+        {
+          "elapsed_sec": 118.2,
+          "vram_mb": 1771.0,
+          "inf_ms": 174
+        },
+        {
+          "elapsed_sec": 119.2,
+          "vram_mb": 1771.0,
+          "inf_ms": 210
+        },
+        {
+          "elapsed_sec": 120.1,
+          "vram_mb": 1771.0,
+          "inf_ms": 195
+        }
+      ]
+    },
+    {
+      "test": "coexist-tiny_small",
+      "status": "OK",
+      "models_loaded": 2,
+      "models_target": 2,
+      "peak_vram_mb": 1930.0,
+      "steps": [
+        {
+          "step": "baseline",
+          "vram_mb": 1131.0
+        },
+        {
+          "step": "after_tiny",
+          "vram_mb": 1243.0
+        },
+        {
+          "step": "after_small",
+          "vram_mb": 1789.0
+        },
+        {
+          "step": "infer_tiny",
+          "vram_mb": 1861.0
+        },
+        {
+          "step": "infer_small",
+          "vram_mb": 1929.0
+        },
+        {
+          "step": "cleanup",
+          "vram_mb": 1930.0
+        }
+      ]
+    },
+    {
+      "test": "coexist-small_medium",
+      "status": "OK",
+      "models_loaded": 2,
+      "models_target": 2,
+      "peak_vram_mb": 3793.0,
+      "steps": [
+        {
+          "step": "baseline",
+          "vram_mb": 1173.0
+        },
+        {
+          "step": "after_small",
+          "vram_mb": 1726.0
+        },
+        {
+          "step": "after_medium",
+          "vram_mb": 3577.0
+        },
+        {
+          "step": "infer_small",
+          "vram_mb": 3681.0
+        },
+        {
+          "step": "infer_medium",
+          "vram_mb": 3783.0
+        },
+        {
+          "step": "cleanup",
+          "vram_mb": 3793.0
+        }
+      ]
+    },
+    {
+      "test": "coexist-small_large-v3",
+      "status": "OK",
+      "models_loaded": 2,
+      "models_target": 2,
+      "peak_vram_mb": 5595.0,
+      "steps": [
+        {
+          "step": "baseline",
+          "vram_mb": 1166.0
+        },
+        {
+          "step": "after_small",
+          "vram_mb": 1748.0
+        },
+        {
+          "step": "after_large-v3",
+          "vram_mb": 5502.0
+        },
+        {
+          "step": "infer_small",
+          "vram_mb": 5575.0
+        },
+        {
+          "step": "infer_large-v3",
+          "vram_mb": 5595.0
+        },
+        {
+          "step": "cleanup",
+          "vram_mb": 5593.0
+        }
+      ]
+    }
+  ]
+}

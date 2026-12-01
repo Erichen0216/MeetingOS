@@ -1,0 +1,105 @@
+{
+  "model_size": "small",
+  "duration_target_min": 10.0,
+  "timeout_sec": 15.0,
+  "baseline_vram_mb": 950.0,
+  "model_vram_mb": 642.0,
+  "load_time_sec": 1.8,
+  "total": 16898,
+  "success": 16898,
+  "timeouts": 0,
+  "hallucinations": {
+    "repeat": 0,
+    "volume": 0
+  },
+  "silent_skips": 889,
+  "errors": [],
+  "vram_timeline": [
+    {
+      "sec": 0.2,
+      "vram_mb": 1591.0
+    },
+    {
+      "sec": 0.3,
+      "vram_mb": 1587.0
+    },
+    {
+      "sec": 0.4,
+      "vram_mb": 1587.0
+    },
+    {
+      "sec": 0.6,
+      "vram_mb": 1587.0
+    },
+    {
+      "sec": 1.8,
+      "vram_mb": 1665.0
+    },
+    "...",
+    {
+      "sec": 598.0,
+      "vram_mb": 1642.0
+    },
+    {
+      "sec": 598.7,
+      "vram_mb": 1642.0
+    },
+    {
+      "sec": 598.8,
+      "vram_mb": 1642.0
+    },
+    {
+      "sec": 598.9,
+      "vram_mb": 1642.0
+    },
+    {
+      "sec": 599.6,
+      "vram_mb": 1645.0
+    }
+  ],
+  "latency_timeline": [
+    175,
+    7,
+    10,
+    7,
+    7,
+    11,
+    9,
+    4,
+    4,
+    9,
+    "...",
+    5,
+    5,
+    5,
+    152,
+    153,
+    163,
+    151,
+    150,
+    154,
+    191
+  ],
+  "actual_duration_min": 10.0,
+  "vram_start_mb": 1591.0,
+  "vram_end_mb": 1645.0,
+  "vram_max_mb": 1713.0,
+  "vram_leak_mb": 54.0,
+  "latency": {
+    "mean_ms": 24.0,
+    "median_ms": 6.0,
+    "p95_ms": 181.0,
+    "p99_ms": 228.0,
+    "max_ms": 512,
+    "min_ms": 4
+  },
+  "success_rate_pct": 100.0,
+  "halluc_rate_pct": 0.0,
+  "timeout_rate_pct": 0.0,
+  "passed": true,
+  "verdicts": [
+    "PASS: 0 timeouts",
+    "PASS: halluc rate 0.0%",
+    "PASS: VRAM leak 54.0 MB"
+  ]
+}

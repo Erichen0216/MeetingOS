@@ -1,0 +1,227 @@
+# MeetingOS 需求規格（Requirement）
+
+> **最後更新**：2026-12-01
+> **對應版本**：後端 API v0.1.0（`backend/main.py`）
+> **範圍**：描述**目前程式碼已實作**的行為與執行需求。規劃中但未實作的項目列在 §7，完整藍圖見 [design-blueprint.md](design-blueprint.md)。
+> **相關文件**：[architecture.md](architecture.md)
+
+---
+
+## 1. 產品定位
+
+在 Windows 個人電腦上執行的本機會議記錄工具：同時錄下「自己的麥克風」與「電腦播放的聲音（遠端與會者）」，
+即時轉成繁體中文逐字稿，會後可匯出、產生摘要，並以 AI 對歷次會議內容問答。
+
+**使用情境**：使用者在 Google Meet / Teams / Discord 等任何軟體開會，MeetingOS 在同一台電腦上旁聽錄音，不需整合會議平台。
+
+---
+
+## 2. 執行環境需求
+
+### 2.1 作業系統與硬體
+
+| 項目 | 需求 | 說明 |
+| --- | --- | --- |
+| 作業系統 | **Windows 10 / 11（必要）** | 系統音訊收音依賴 WASAPI loopback（PyAudioWPatch）、視窗列舉依賴 pywin32、桌面殼使用 Edge WebView2 |
+| Python | 3.11 以上（開發環境 3.13.5；CI 3.11） | 程式使用 `list[str \| None]` 等 3.10+ 語法 |
+| RAM | 建議 16 GB | 實測開發機 15.6 GB；Whisper + embedding 模型 + 瀏覽器同時載入 |
+| GPU | 選用，NVIDIA + CUDA | 無 GPU 時設 `WHISPER_DEVICE=cpu`、`WHISPER_COMPUTE_TYPE=int8` |
+| 磁碟 | 數 GB | Whisper 模型、embedding 模型（首次執行自動下載）、會議資料 |
+| 網路 | 首次執行需要 | 從 Hugging Face 下載 Whisper 與 `intfloat/multilingual-e5-base`；使用雲端 LLM 時持續需要 |
+| HTTPS 憑證 | 使用系統憑證庫（`truststore`） | 防毒軟體 SSL 掃描（實測 Avast Web/Mail Shield）或公司 proxy 會重簽 HTTPS 憑證；未用系統憑證庫時模型檢查與 LLM 呼叫全部 SSL 失敗 |
+
+**Whisper 模型 VRAM 實測**（RTX 4050 Laptop 6 GB，`experiments/results/exp1_vram_20260415_150430.json`）：
+
+| 模型 | 模型佔用 VRAM | 平均推論 | 建議 |
+| --- | --- | --- | --- |
+| tiny | ~207 MB | ~185 ms | 測試用 |
+| small | ~607 MB | ~310 ms | **6 GB 顯卡建議預設** |
+| medium | ~1.9 GB | ~505 ms | |
+| large-v3 | ~3.9 GB | ~477 ms | 需 ≥ 6 GB 且無其他大型 GPU 負載 |
+
+CPU 模式（small / int8）實測額外佔用 RAM 約 460 MB（`exp5_cpu_gpu_*.json`）。
+
+### 2.2 外部服務（皆為選用）
+
+| 服務 | 用途 | 未啟用時的行為 |
+| --- | --- | --- |
+| Ollama（`http://localhost:11434`） | 即時逐字稿糾錯（`ENABLE_CORRECTION=True`） | 糾錯呼叫失敗即保留原文，不影響轉錄 |
+| OpenRouter / OpenAI 相容 API（如 MiniMax） | 會議摘要、AI 問答 | 摘要退回本地關鍵字抽取；AI 問答回覆「請先設定 API Key」 |
+
+### 2.3 Python 依賴
+
+完整清單見 [backend/requirements.txt](../backend/requirements.txt)（生產）與 [backend/requirements-dev.txt](../backend/requirements-dev.txt)（測試 / 掃描）。主要套件：
+
+| 類別 | 套件 |
+| --- | --- |
+| Web | fastapi、uvicorn、websockets、python-multipart、httpx、truststore |
+| 繁體中文 | opencc |
+| STT | faster-whisper |
+| LLM | openai |
+| RAG | chromadb、sentence-transformers（含 torch）、rank-bm25 |
+| DB | sqlalchemy |
+| Windows 專用 | PyAudioWPatch、pywin32、pywebview |
+| 其他 | numpy、psutil、screeninfo |
+
+---
+
+## 3. 安裝與啟動
+
+所有指令在 **repo 根目錄**執行（程式碼一律以 `backend.` 為 import 前綴）。
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r backend/requirements.txt
+copy backend\.env.example backend\.env      # 再依 §4 調整
+
+# 方式 A：桌面視窗（建議）
+python app.py
+
+# 方式 B：只啟動後端，以瀏覽器開 http://127.0.0.1:8000
+python -m backend.main
+```
+
+`app.py` 預設使用 port 8000；被佔用時依序改用 8001～8010（固定順序，同一台機器每次落在同一個 port），
+也可用環境變數 `MEETINGOS_PORT` 指定。已知會佔用 8000 的軟體：ASUS Gear Link（`GearLink_KBService.exe`，透過 http.sys 註冊 `http://localhost:8000/`）。
+
+輔助工具：
+
+| 指令 | 用途 |
+| --- | --- |
+| `python scripts/list_devices.py` | 列出音訊裝置 index，填入 `MIC_DEVICE_INDEX` / `LOOPBACK_DEVICE_INDEX` |
+| `node scripts/dev/check_ui_syntax.js` | 檢查 `frontend/index.html` 內 JS 語法 |
+| `pytest backend/tests` | 執行測試（需先 `pip install -r backend/requirements-dev.txt`） |
+
+---
+
+## 4. 設定項（`backend/.env`）
+
+範本：[backend/.env.example](../backend/.env.example)。解析器**不支援行尾註解**。
+
+| Key | 預設值（`config.py`） | 生效時機 | 說明 |
+| --- | --- | --- | --- |
+| `WHISPER_MODEL` | `large-v3` | 重啟 | tiny / small / medium / large-v3 |
+| `WHISPER_DEVICE` | `cuda` | 重啟 | cuda / cpu |
+| `WHISPER_COMPUTE_TYPE` | `int8_float16` | 重啟 | |
+| `WHISPER_LANGUAGE` | `auto` | 重啟 | `zh,en` 會雙語各轉一次取信心較高者 |
+| `WHISPER_INITIAL_PROMPT` | 空 | 重啟 | 中文 / auto 時自動前綴「請使用繁體中文（台灣）輸出」 |
+| `SILENCE_THRESHOLD_SEC` | `1.5` | 下次開始錄音 | 停頓斷句秒數 |
+| `MAX_CHUNK_DURATION_SEC` | `10.0` | 下次開始錄音 | 強制切片上限，切片間保留 1 秒重疊 |
+| `MIC_DEVICE_INDEX` / `LOOPBACK_DEVICE_INDEX` | `-1`（自動） | 下次開始錄音 | 裝置 index 會因插拔 / 重開機改變；指定的 index 已失效時自動改用 Windows 預設裝置並記 warning |
+| `MY_SPEAKER_NAME` | `我` | 下次開始錄音 | 麥克風軌的講者名稱；系統音訊軌固定為「系統音訊」 |
+| `LLM_PROVIDER` | `extractive` | 即時 | extractive / openrouter / openai_compatible |
+| `LLM_API_KEY` / `LLM_MODEL` / `LLM_BASE_URL` | 空 / `gpt-4o-mini` / 空 | 即時 | |
+| `ENABLE_CORRECTION` | `True` | 重啟 | |
+| `CORRECTION_PROVIDER` / `CORRECTION_MODEL` | `ollama` / `qwen3.5:4b` | 即時 | 目前僅支援 ollama |
+| `DB_URL` | `backend/data/meetings.db` 絕對路徑 | 重啟 | |
+| `API_HOST` / `API_PORT` | `0.0.0.0` / `8000` | 重啟 | 僅 `python -m backend.main` 使用；`app.py` 固定綁 `127.0.0.1`，port 見 §3 |
+
+設定可在前端設定面板修改（`PUT /api/settings` 寫回 `.env`）。
+
+---
+
+## 5. 功能需求（已實作）
+
+### FR-1 本機雙軌錄音
+- FR-1.1 列出本機麥克風與 WASAPI loopback 裝置，並提供建議預設值：Windows 目前的預設錄音裝置、預設播放裝置的 loopback（`GET /api/audio-devices`）。
+- FR-1.2 開始錄音時建立一筆會議記錄（`platform=local`），同時開啟麥克風軌與系統音訊軌（`POST /api/local-recording/start`），回應附上實際開啟的裝置名稱（`devices`）。
+- FR-1.2a 設定的裝置 index 已失效時改用預設裝置；兩軌都無法開啟時回傳 `ok: false` 並撤銷該筆會議，不得假裝錄音中。
+- FR-1.2b 首次錄音載入 Whisper 期間，後端其他 API 與 WebSocket 仍須正常回應。
+- FR-1.3 兩軌各自依停頓斷句，轉為 16 kHz mono；RMS 過低的片段直接丟棄。
+- FR-1.4 停止錄音時等待收音執行緒結束、送出剩餘緩衝，將會議狀態設為 `completed` 並記錄 `stopped_at` 與 `duration_sec`（`POST /api/local-recording/stop`）。
+- FR-1.5 同一時間只允許一場錄音（含「載入模型中」重複按開始）。
+
+### FR-2 即時轉錄
+- FR-2.1 以 Faster-Whisper 轉錄每個片段，GPU 同一時間只跑一個推論。
+- FR-2.2 品質守門：重複 bigram 比例 > 50%、每秒字數 > 25、靜音卻輸出 > 5 字、推論 > 30 秒的結果丟棄；
+  Whisper 把 `initial_prompt` 原樣吐出的段落（≥ 80% 字元依序出現在 prompt 中）丟棄。
+- FR-2.3 通過的段落寫入 SQLite、經 WebSocket `/ws/transcript` 推送 `transcript` 事件，並在背景執行緒索引至 ChromaDB（不阻塞推送）。
+- FR-2.4 段落時間戳為相對會議開始的秒數。
+
+### FR-3 即時糾錯（選用）
+- FR-3.1 每個段落送本地 Ollama 修正同音錯字，逾時 10 秒。
+- FR-3.2 模型輸出長度 > 原文 2 倍 + 10 字時視為異常，保留原文。
+- FR-3.3 有修正時更新 DB、以修正後文字覆寫 ChromaDB 索引，並推送 `transcript_correction` 事件。
+
+### FR-4 會議管理與匯出
+- FR-4.1 會議列表（分頁）、單筆會議、完整逐字稿（`/api/meetings/*`）。
+- FR-4.2 匯出逐字稿為 `.txt` 與 `.json`，存於 `backend/data/transcripts/`，並可下載。
+- FR-4.3 匯出時附摘要：設定雲端 LLM 時由 LLM 產生（參與者發言、關鍵議題、待辦事項）；否則以本地關鍵字抽取產生。
+
+### FR-5 AI 會議問答
+- FR-5.1 可選定單場、多場或全部會議作為問答範圍。
+- FR-5.2 檢索採混合式：ChromaDB 向量（multilingual-e5-base, cosine）+ BM25，以 RRF（k=60）融合。
+- FR-5.3 支援非串流與 SSE 串流回覆；串流時先送引用來源（`sources`），再逐段送回覆，最後送 `done`。
+- FR-5.4 過濾推理模型輸出中的 `<think>…</think>` 思考鏈（串流與非串流、摘要、糾錯皆適用）。
+- FR-5.5 可手動重建單場或全部會議的索引，並查詢索引統計。
+
+### FR-6 檔案管理
+- FR-6.1 上傳 / 列出 / 播放 / 刪除錄影（.webm .mp4 .mkv）、錄音（.wav .webm .mp3 .ogg .flac）、逐字稿（.txt .json）。
+- FR-6.2 同名檔案自動加序號，不覆蓋。
+
+### FR-7 設定
+- FR-7.1 讀取設定時 API Key（長度 ≥ 12）遮蔽為前 4 + 後 4 碼；前端回傳遮蔽值時不覆寫原 Key。
+- FR-7.2 回報變更是否需要重啟（Whisper 相關參數）。
+- FR-7.3 代理查詢 OpenRouter 模型列表。
+
+### FR-9 輸出語言：一律繁體中文
+- FR-9.1 所有呈現給使用者的文字一律為繁體中文（台灣字形）：逐字稿、即時糾錯結果、會議摘要、AI 問答（串流與非串流）、API 錯誤訊息、匯出檔。
+- FR-9.2 不只靠提示詞要求：Whisper 的 `initial_prompt` 與 LLM 提示詞（`ZH_TW_RULE`）之外，輸出端一律經 `backend/core/zh_text.py` 轉換保底（實測使用者明確要求簡體時仍輸出繁體）。
+- FR-9.3 只轉換判定為簡體的文字；已是繁體、日文、英文的文字不得被改動（例：回天、北斗、台灣、支持、導入、残り 皆維持原樣）。轉換採 OpenCC `s2tw`（字形），不做詞彙替換（`s2twp` 會把「支持」改成「支援」）。
+- FR-9.4 逐字稿標點正規化為全形：`,?!;:` 及 Whisper 的小型變體標點（`﹐﹑`）→ `，？！；：、`；中文後的 `．` → `。`；不動數字、小數、英文中的半形標點。
+- FR-9.5 例外：人名、專有名詞、英文原文（含英文發言的逐字稿）保留原文；英文發言不翻譯。
+- FR-9.6 後端 log 為開發者用途，維持英文。
+- FR-9.7 既有資料以 `scripts/convert_db_to_traditional.py` 一次性轉換（預設預覽；`--apply` 先備份 DB 再寫入並重建索引）。
+
+### FR-8 桌面殼
+- FR-8.1 `app.py` 背景啟動後端，15 秒內就緒後開啟 1400×900 原生視窗（最小 1000×600）。
+- FR-8.2 偏好 port 被佔用時自動改用備援 port；只把 MeetingOS 自己的 `/api/status` 回應視為就緒，後端啟動失敗時立即結束。
+
+---
+
+## 6. 非功能需求
+
+| 編號 | 類別 | 需求 | 現況 |
+| --- | --- | --- | --- |
+| NFR-1 | 隱私 | 原始音訊不離開本機 | ✅ STT 全在本機 |
+| NFR-2 | 隱私 | 逐字稿文字送往外部服務需由使用者明確選擇 | ⚠️ 選擇 openrouter / openai_compatible 後，摘要與問答會把逐字稿內容送到該服務 |
+| NFR-3 | 安全 | 服務僅供本機存取 | ⚠️ `app.py` 綁 127.0.0.1；直接執行 `backend.main` 預設 0.0.0.0；API 無認證、CORS `*` |
+| NFR-4 | 機密 | API Key 不進版控、不出現在前端 | ✅ `.env` 已列入 `.gitignore`；前端只拿到遮蔽值 |
+| NFR-5 | 延遲 | 單段轉錄推論在 GPU small 模型下 < 1 秒 | ✅ 實測平均 ~310 ms |
+| NFR-6 | 穩定 | 長時間錄音不洩漏 VRAM | ✅ small 模型 2 分鐘連續推論 VRAM 無成長（exp1 / exp4） |
+| NFR-7 | 容錯 | RAG 索引、糾錯、LLM 失敗不中斷轉錄 | ✅ 皆為 non-fatal |
+| NFR-8 | 資料 | 執行期資料集中於 `backend/data/`，不進版控 | ✅ |
+
+---
+
+## 7. 已知限制與尚未實作
+
+### 7.1 已知缺陷（待修）
+1. 麥克風與系統音訊共用單一轉錄 worker，雙方同時說話時延遲累加。
+2. `GET /api/settings` 在 `.env` 缺少某 key 時顯示的預設值（如 `WHISPER_MODEL=small`、`WHISPER_DEVICE=cpu`）與實際執行用的 `config.py` 預設值（`large-v3`、`cuda`）不一致。
+3. `GET /api/meetings/{id}/download/{filename}` 未清理檔名，Windows 上可能以 `..\` 讀取 `backend/data/transcripts/` 以外的檔案（未實測）。
+4. 時區：`started_at` / `stopped_at` 以 UTC 無時區資訊儲存，匯出檔的開始 / 結束時間與檔名顯示 UTC（台灣時間 16:40 顯示為 08:40），與會議標題（本地時間）不一致。
+5. 前端「暫停」按鈕只改變畫面狀態，後端仍持續收音與轉錄。
+6. 使用喇叭（非耳機）時，麥克風會再次收到遠端與會者的聲音，產生歸在「我」名下的重複 / 錯誤段落。
+7. `POST /api/chat` 在 async handler 內同步執行 RAG 檢索；後端啟動後第一次問答會同步載入 embedding 模型（數秒），期間後端無回應。
+8. `ENABLE_CORRECTION=True` 但 Ollama 未啟動時，每個段落都會重試 2 次後記錄錯誤（不影響轉錄，但產生大量 log 與延遲的背景任務）。
+
+### 7.1a 已修正（2026-12-01，詳見 `.claude/REPORT-2026-12-01-runtime-fixes.md`）
+- 停止錄音時與收音執行緒競態，原生層 access violation 導致整個程序崩潰（exit 139），會議狀態卡在 `recording`。
+- 停止錄音未記錄 `stopped_at` / `duration_sec`（寫到不存在的欄位 `ended_at`）。
+- 設定檔裝置 index 失效時兩軌都開不起來，API 仍回傳 `ok: true`；自動選擇挑到虛擬裝置 / 螢幕音訊。
+- 首次錄音同步載入 Whisper、首次索引同步載入 embedding 模型，阻塞整個後端。
+- 糾錯後 ChromaDB 索引未更新。
+- Whisper `initial_prompt` 回聲被當成逐字稿。
+- 非串流 LLM 回覆（會議摘要等）未移除 `<think>` 思考鏈。
+- 防毒 SSL 掃描環境下所有 HTTPS 失敗（AI 問答 500、LLM 摘要退回關鍵字抽取）。
+- ASUS Gear Link 佔用 port 8000 時 `app.py` 無法啟動。
+- `backend.main` 在非 Windows 環境無法 import（CI api-docs job 失敗）。
+
+### 7.2 規劃中（見 design-blueprint.md）
+- 資料加密（SQLCipher、欄位加密、向量庫加密）
+- Discord / Google Meet 平台整合（`backend/integrations/` 目前只有介面）
+- 說話者辨識（目前僅以「麥克風 = 自己、系統音訊 = 其他人」區分）
+- 多用戶與認證、LAN / Cloud 部署模式
+- 對應 CI 中的 encryption / rag / session / api / discord 測試群組

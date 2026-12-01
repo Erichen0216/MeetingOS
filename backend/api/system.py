@@ -1,0 +1,123 @@
+"""
+系統 API — 系統狀態 + 可錄製來源（螢幕 / 視窗）偵測
+"""
+
+from fastapi import APIRouter
+
+from backend.services import recording as recording_service
+
+router = APIRouter()
+
+
+@router.get("/api/status")
+async def system_status():
+    """系統狀態"""
+    return {
+        "status": "running",
+        "whisper_model": recording_service.settings.whisper_model,
+
+        "current_meeting_id": recording_service.current_meeting_id,
+    }
+
+
+@router.get("/api/sources")
+async def get_sources():
+    """取得目前可用的錄製來源（語音頻道成員 + 螢幕）"""
+    members = []
+    channel_name = None
+
+    # 偵測本機螢幕
+    screens = []
+    try:
+        from screeninfo import get_monitors
+        for i, mon in enumerate(get_monitors()):
+            label = mon.name or f"螢幕 {i + 1}"
+            screens.append({
+                "id": f"screen_{i}",
+                "name": f"{label} ({mon.width}×{mon.height})",
+                "type": "display",
+                "width": mon.width,
+                "height": mon.height,
+                "x": mon.x,
+                "y": mon.y,
+                "is_primary": getattr(mon, "is_primary", i == 0),
+            })
+    except Exception:
+        screens = [{"id": "screen_0", "name": "螢幕 1", "type": "display"}]
+
+    # 偵測可見視窗
+    windows = []
+    try:
+        import win32gui
+        import win32process
+
+        SKIP_TITLES = {
+            "", "Program Manager", "MSCTFIME UI", "Default IME",
+            "Windows Input Experience", "Windows 輸入體驗",
+            "設定", "Settings",
+        }
+        SKIP_CLASSES = {
+            "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+            "IME", "MSCTFIME UI", "tooltips_class32",
+        }
+        SKIP_PROCESSES = {
+            "TextInputHost.exe", "SystemSettings.exe", "SearchHost.exe",
+            "StartMenuExperienceHost.exe", "ShellExperienceHost.exe",
+            "LockApp.exe", "WidgetService.exe",
+        }
+        seen_titles = set()
+
+        def _enum_cb(hwnd, _):
+            if not win32gui.IsWindowVisible(hwnd):
+                return
+            title = win32gui.GetWindowText(hwnd)
+            if not title or title in SKIP_TITLES or title in seen_titles:
+                return
+            cls = win32gui.GetClassName(hwnd)
+            if cls in SKIP_CLASSES:
+                return
+
+            # 取得視窗大小，過濾太小的
+            try:
+                left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+                w, h = right - left, bottom - top
+                if w < 200 or h < 150:
+                    return
+            except Exception:
+                w, h = 0, 0
+
+            # 取得程序名
+            proc_name = ""
+            try:
+                _, pid = win32process.GetWindowThreadProcessId(hwnd)
+                import psutil
+                proc_name = psutil.Process(pid).name()
+                if proc_name in SKIP_PROCESSES:
+                    return
+            except Exception:
+                pass
+
+            seen_titles.add(title)
+            # 截短標題
+            display_title = title if len(title) <= 50 else title[:47] + "..."
+            windows.append({
+                "id": f"window_{hwnd}",
+                "hwnd": hwnd,
+                "name": display_title,
+                "type": "window",
+                "process": proc_name,
+                "width": w,
+                "height": h,
+            })
+
+        win32gui.EnumWindows(_enum_cb, None)
+    except Exception:
+        pass
+
+    return {
+        "channel_name": channel_name,
+        "members": members,
+        "screens": screens,
+        "windows": windows,
+        "connected": len(members) > 0,
+    }
