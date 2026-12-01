@@ -44,8 +44,9 @@ class Settings:
     llm_base_url: str = field(default_factory=lambda: _env("LLM_BASE_URL", ""))
 
     # 即時糾錯
+    # 即時糾錯預設關閉：實測本地小模型會改變原意（例：「下周五」→「本週五」）且會覆蓋原文
     enable_correction: bool = field(
-        default_factory=lambda: _env("ENABLE_CORRECTION", "True").lower() in ["true", "1", "yes"]
+        default_factory=lambda: _env("ENABLE_CORRECTION", "False").lower() in ["true", "1", "yes"]
     )
     correction_provider: str = field(default_factory=lambda: _env("CORRECTION_PROVIDER", "ollama"))
     correction_model: str = field(default_factory=lambda: _env("CORRECTION_MODEL", "qwen3.5:4b"))

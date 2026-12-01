@@ -112,7 +112,7 @@ python -m backend.main
 | `MY_SPEAKER_NAME` | `我` | 下次開始錄音 | 麥克風軌的講者名稱；系統音訊軌固定為「系統音訊」 |
 | `LLM_PROVIDER` | `extractive` | 即時 | extractive / openrouter / openai_compatible |
 | `LLM_API_KEY` / `LLM_MODEL` / `LLM_BASE_URL` | 空 / `gpt-4o-mini` / 空 | 即時 | |
-| `ENABLE_CORRECTION` | `True` | 重啟 | |
+| `ENABLE_CORRECTION` | `False` | 重啟 | 預設關閉，原因見 FR-3.0 |
 | `CORRECTION_PROVIDER` / `CORRECTION_MODEL` | `ollama` / `qwen3.5:4b` | 即時 | 目前僅支援 ollama |
 | `DB_URL` | `backend/data/meetings.db` 絕對路徑 | 重啟 | |
 | `API_HOST` / `API_PORT` | `0.0.0.0` / `8000` | 重啟 | 僅 `python -m backend.main` 使用；`app.py` 固定綁 `127.0.0.1`，port 見 §3 |
@@ -141,9 +141,10 @@ python -m backend.main
 - FR-2.3 通過的段落寫入 SQLite、經 WebSocket `/ws/transcript` 推送 `transcript` 事件，並在背景執行緒索引至 ChromaDB（不阻塞推送）。
 - FR-2.4 段落時間戳為相對會議開始的秒數。
 
-### FR-3 即時糾錯（選用）
-- FR-3.1 每個段落送本地 Ollama 修正同音錯字，逾時 10 秒。
-- FR-3.2 模型輸出長度 > 原文 2 倍 + 10 字時視為異常，保留原文。
+### FR-3 即時糾錯（選用，預設關閉）
+- FR-3.0 預設關閉（`ENABLE_CORRECTION=False`）。2026-12-01 實測本地小模型糾錯不可靠：qwen3.5:2b 在 8 句測試中改壞 4 句正常句子，qwen3.5:4b 搭配加強提示詞仍會把「下周五」改成「本週五」；且糾錯結果直接覆蓋原文、無法還原。若要重新啟用，需先具備保留原文與限制改動範圍的防護。
+- FR-3.1 每個段落送本地 Ollama（原生 `/api/chat`，關閉思考）修正同音錯字，逾時 10 秒、不重試；連不上 Ollama 時暫停 60 秒。
+- FR-3.2 模型輸出長度 > 原文 2 倍 + 10 字、或只有思考內容時，保留原文。
 - FR-3.3 有修正時更新 DB、以修正後文字覆寫 ChromaDB 索引，並推送 `transcript_correction` 事件。
 
 ### FR-4 會議管理與匯出
@@ -206,10 +207,10 @@ python -m backend.main
 3. `GET /api/meetings/{id}/download/{filename}` 未清理檔名，Windows 上可能以 `..\` 讀取 `backend/data/transcripts/` 以外的檔案（未實測）。
 4. 使用喇叭（非耳機）時，麥克風會再次收到遠端與會者的聲音，產生歸在「我」名下的重複 / 錯誤段落。
 5. `POST /api/chat` 在 async handler 內同步執行 RAG 檢索；後端啟動後第一次問答會同步載入 embedding 模型（數秒），期間後端無回應。
-6. `ENABLE_CORRECTION=True` 但 Ollama 未啟動時，每個段落都會重試 2 次後記錄錯誤（不影響轉錄，但產生大量 log 與延遲的背景任務）。
-7. Whisper 常以沒有對應右括號的全形「（」代替逗號（例：「第三段（暫停結束之後繼續討論」）。
+6. Whisper 常以沒有對應右括號的全形「（」代替逗號（例：「第三段（暫停結束之後繼續討論」）。
 
 ### 7.1a 已修正（2026-12-01，詳見 `.claude/REPORT-2026-12-01-runtime-fixes.md`）
+- 即時糾錯從未成功：Ollama 未啟動時每段重試 3 次（約 30 秒）並洗出錯誤 log；Ollama 啟動時 qwen3.5 推理模型先輸出大量思考（實測 87 秒仍無答案）必定逾時。改用 Ollama 原生 API 並關閉思考（約 1～3 秒），連不上時暫停 60 秒且只記一次警告。
 - 停止錄音時最後一句遺失（實測重現）：收音停止時送出的最後片段，轉錄 worker 隨即被取消而未處理。改為先轉錄完佇列再停止；前端改為等停止完成才匯出；每場重建轉錄佇列，避免上一場殘留片段混入下一場；開始 / 停止互斥。
 - 時區：DB 存 UTC 但輸出未標時區，前端把 16:40 的會議顯示成 08:40；匯出檔頭與檔名、前端錄影預設檔名皆為 UTC。改為 API / JSON 輸出加 `+00:00`，匯出檔與檔名用本機時間（`backend/core/timeutil.py`）。
 - 前端「暫停」只改畫面、後端照常收錄；新增後端暫停 / 繼續，時間軸扣除暫停期間。

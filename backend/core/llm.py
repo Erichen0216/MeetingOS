@@ -4,7 +4,10 @@ LLM 核心介面 — 與 OpenAI / Gemini 互動
 """
 import logging
 import re
+import time
 from typing import List, Dict, Optional
+
+import httpx
 import openai
 
 from backend.config import load_settings
@@ -13,6 +16,12 @@ from backend.core.zh_text import to_traditional
 logger = logging.getLogger("meetingos.llm")
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
+# 即時糾錯（本地 Ollama）
+OLLAMA_BASE_URL = "http://localhost:11434"
+CORRECTION_TIMEOUT_SEC = 10.0
+OLLAMA_COOLDOWN_SEC = 60      # 連不上 Ollama 時暫停糾錯的秒數
+_ollama_down_until = 0.0
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 
@@ -125,31 +134,51 @@ async def correct_transcript_async(text: str) -> str:
 原始逐字稿：
 {text}"""
 
-    # 使用 AsyncOpenAI 避免阻塞，並設定 10 秒超時，避免 CPU 模式卡死
-    if provider == "ollama":
-        client = openai.AsyncOpenAI(api_key="ollama", base_url="http://localhost:11434/v1", timeout=10.0)
-        try:
-            resp = await client.chat.completions.create(
-                model=model,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.1
-            )
-            corrected = _finalize(resp.choices[0].message.content)
-            # 簡單防護：如果模型回覆了一大段話（例如 "這句話沒有錯字"），就放棄替換
-            if len(corrected) > len(text) * 2 + 10:
-                logger.info(f"✨ 糾錯放棄 (長度異常): [{text}] -> [{corrected}]")
-                return text
-                
-            if corrected != text:
-                logger.info(f"✨ 糾錯成功: [{text}] -> [{corrected}]")
-            else:
-                logger.info(f"✨ 糾錯跳過 (無變更): [{text}]")
-                
-            return corrected
-        except Exception as e:
-            logger.error(f"Correction LLM error: {e}")
-            return text
-    return text
+    if provider != "ollama":
+        return text
+
+    global _ollama_down_until
+    if time.time() < _ollama_down_until:
+        return text  # Ollama 剛連不上，冷卻期間直接略過，不重試、不洗 log
+
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": False,
+        # 關閉思考：qwen3 等推理模型預設會先輸出大量思考過程，實測 qwen3.5:2b 開啟時
+        # 87 秒仍未給出答案（必定超過 10 秒逾時），關閉後約 3 秒即正確修正
+        "think": False,
+        "options": {"temperature": 0.1},
+    }
+    try:
+        # 使用 Ollama 原生 API（OpenAI 相容端點無法關閉思考）；10 秒逾時、不重試
+        async with httpx.AsyncClient(timeout=CORRECTION_TIMEOUT_SEC) as client:
+            resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json=body)
+            if resp.status_code == 400 and "think" in resp.text:
+                # 不支援思考開關的舊模型：拿掉參數重送
+                body.pop("think")
+                resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json=body)
+            resp.raise_for_status()
+            corrected = _finalize(resp.json().get("message", {}).get("content"))
+    except httpx.ConnectError:
+        _ollama_down_until = time.time() + OLLAMA_COOLDOWN_SEC
+        logger.warning(f"Ollama unreachable at {OLLAMA_BASE_URL}; transcript correction paused for {OLLAMA_COOLDOWN_SEC}s.")
+        return text
+    except Exception as e:
+        logger.error(f"Correction LLM error: {type(e).__name__}: {e}")
+        return text
+
+    if not corrected:
+        return text
+    # 簡單防護：如果模型回覆了一大段話（例如 "這句話沒有錯字"），就放棄替換
+    if len(corrected) > len(text) * 2 + 10:
+        logger.info(f"✨ 糾錯放棄 (長度異常): [{text}] -> [{corrected}]")
+        return text
+    if corrected != text:
+        logger.info(f"✨ 糾錯成功: [{text}] -> [{corrected}]")
+    else:
+        logger.info(f"✨ 糾錯跳過 (無變更): [{text}]")
+    return corrected
 
 def _call_llm_chat(provider: str, api_key: str, model: str, system_prompt: str, messages: List[Dict[str, str]], base_url: str = "") -> str:
     if provider in ["openrouter", "openai_compatible"]:
