@@ -129,7 +129,7 @@ class TestPIISanitizer:
     def test_password_field(self, sanitized_logger):
         """password 欄位過濾"""
         sanitized_logger.info(
-            'Login attempt: {"password": "hunter2", "username": "user1"}'
+            'Login attempt: {"password": "hunter2", "username": "user1"}'  # pragma: allowlist secret（測試用假密碼）
         )
         output = sanitized_logger.captured[-1]
         assert "hunter2" not in output
