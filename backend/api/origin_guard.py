@@ -1,0 +1,54 @@
+"""
+同源檢查中介層：拒絕其他網站發出的 HTTP 與 WebSocket 請求
+
+背景（2026-12-01 實測）：
+- 原本 CORS 設為 allow_origins=["*"]，使用者開著 MeetingOS 時，瀏覽器中任何網頁都能在背景
+  讀取 http://127.0.0.1:<port>/api/...（會議、逐字稿、設定），配合下載端點的路徑漏洞甚至能讀到 API 金鑰。
+- WebSocket 不受 CORS 限制，任何網頁都能連上 /ws/transcript 接收即時逐字稿。
+- 跨站的 POST（例如開始錄音）即使讀不到回應也會被執行。
+
+規則：瀏覽器發出的跨站請求一定帶有 Origin 標頭；Origin 存在且與本服務的 Host 不同時拒絕。
+沒有 Origin 的請求（同源的一般 GET、pywebview、curl、測試）照常處理。
+前端與 API 同源（都由本服務提供），因此不需要 CORS。
+"""
+
+import json
+from urllib.parse import urlsplit
+
+
+def _is_same_origin(origin: str, host: str) -> bool:
+    if not origin or origin == "null" or not host:
+        return False
+    parts = urlsplit(origin)
+    return parts.scheme in ("http", "https") and parts.netloc.lower() == host.lower()
+
+
+class SameOriginGuard:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            headers = dict(scope.get("headers") or [])
+            origin = headers.get(b"origin")
+            if origin is not None:
+                host = headers.get(b"host", b"").decode("latin-1")
+                if not _is_same_origin(origin.decode("latin-1"), host):
+                    await self._reject(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)
+
+    @staticmethod
+    async def _reject(scope, receive, send):
+        if scope["type"] == "websocket":
+            await receive()  # websocket.connect
+            await send({"type": "websocket.close", "code": 1008})  # 握手階段關閉 → 用戶端收到 403
+            return
+        body = json.dumps({"detail": "拒絕跨站請求"}, ensure_ascii=False).encode("utf-8")
+        await send({
+            "type": "http.response.start",
+            "status": 403,
+            "headers": [(b"content-type", b"application/json; charset=utf-8"),
+                        (b"content-length", str(len(body)).encode())],
+        })
+        await send({"type": "http.response.body", "body": body})
