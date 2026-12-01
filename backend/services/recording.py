@@ -1,0 +1,296 @@
+"""
+本機錄音服務 — 錄音狀態 + 轉錄回調編排
+
+持有全域錄音狀態（Audio Pipeline、本機收音、目前會議 ID），
+串接 LocalAudioCapture → AudioPipeline → DB / RAG / WebSocket / 即時糾錯。
+
+注意：狀態以模組層級變數保存，外部請以 `recording.current_meeting_id`
+（模組屬性）讀取，不要 `from ... import current_meeting_id`，否則會拿到過期值。
+"""
+
+import asyncio
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+
+from backend.config import load_settings
+from backend.db.database import get_session
+from backend.db.models import Meeting, TranscriptSegment
+from backend.core.audio_pipeline import AudioPipeline, TranscriptResult
+from backend.core.local_audio import LocalAudioCapture
+from backend.api import transcript as transcript_api
+
+logger = logging.getLogger("meetingos")
+
+# ── 全域狀態 ──────────────────────────
+
+settings = load_settings()
+audio_pipeline: AudioPipeline = None
+local_audio: LocalAudioCapture = None
+current_meeting_id: str = None
+
+
+# ── 回調函數 ──────────────────────────
+
+async def on_transcript(result: TranscriptResult):
+    """
+    Audio Pipeline 輸出回調：
+    1. 存入 DB
+    2. 廣播到 WebSocket
+    """
+    global current_meeting_id
+    if not current_meeting_id:
+        return
+
+    # DB 寫入
+    session = get_session()
+    try:
+        segment = TranscriptSegment(
+            meeting_id=current_meeting_id,
+            speaker_id=str(result.speaker_id),
+            speaker_name=result.speaker_name,
+            text=result.text,
+            timestamp=result.timestamp,
+            confidence=result.confidence,
+            language=result.language,
+        )
+        session.add(segment)
+        session.commit()
+        seg_id = segment.id          # 讀取會觸發 refresh，載入全部欄位
+        session.expunge(segment)     # 脫離 session，交給背景執行緒唯讀使用
+    except Exception as e:
+        session.rollback()
+        logger.error(f"DB write error: {e}")
+        return
+    finally:
+        session.close()
+
+    # WebSocket 廣播
+    await transcript_api.broadcast_transcript({
+        "type": "transcript",
+        "meeting_id": current_meeting_id,
+        "segment": {
+            "id": seg_id,
+            "speaker_id": str(result.speaker_id),
+            "speaker_name": result.speaker_name,
+            "text": result.text,
+            "timestamp": result.timestamp,
+            "inference_ms": result.inference_ms,
+        }
+    })
+
+    # 即時 RAG 索引（背景，不阻塞廣播與事件迴圈）
+    asyncio.create_task(_index_segment_async(segment))
+
+    if getattr(settings, "enable_correction", False):
+        asyncio.create_task(_async_correct_transcript(seg_id, current_meeting_id, result.text))
+
+
+async def _async_correct_transcript(seg_id: int, meeting_id: str, original_text: str):
+    from backend.core.llm import correct_transcript_async
+
+    corrected_text = await correct_transcript_async(original_text)
+    if corrected_text and corrected_text != original_text:
+        # Update DB
+        session = get_session()
+        segment = None
+        try:
+            segment = session.query(TranscriptSegment).filter_by(id=seg_id).first()
+            if segment:
+                segment.text = corrected_text
+                session.commit()
+                session.refresh(segment)
+                session.expunge(segment)
+        except Exception as e:
+            logger.error(f"Failed to save corrected text: {e}")
+            session.rollback()
+            segment = None
+        finally:
+            session.close()
+
+        # 以修正後文字覆寫 RAG 索引（同一個 seg id upsert），讓檢索與 DB 一致
+        if segment is not None:
+            asyncio.create_task(_index_segment_async(segment))
+
+        # Broadcast correction
+        await transcript_api.broadcast_transcript({
+            "type": "transcript_correction",
+            "meeting_id": meeting_id,
+            "segment_id": seg_id,
+            "text": corrected_text
+        })
+
+
+# RAG 索引專用的單一 worker thread：
+# - 首次索引會載入 embedding 模型（數秒），不能在事件迴圈裡同步執行
+# - 單執行緒確保同一段落「原文索引 → 糾錯後覆寫」的順序，也避免模型被並行載入兩次
+_rag_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rag-index")
+
+
+async def _index_segment_async(segment: TranscriptSegment):
+    from backend.core.rag import index_segment
+    try:
+        await asyncio.get_running_loop().run_in_executor(_rag_executor, index_segment, segment)
+    except Exception as e:
+        logger.warning(f"RAG index error (non-fatal): {e}")
+
+
+def on_local_audio_chunk(track: str, audio, speaker_name: str):
+    """Local Audio Capture → Audio Pipeline 的橋接"""
+    # track: "mic" 或 "system"
+    speaker_id = f"local_{track}"
+    audio_pipeline.push_chunk(audio, speaker_id, speaker_name)
+
+
+# ── Pipeline 生命週期 ─────────────────
+
+def init_pipeline():
+    """App 啟動時建立 Audio Pipeline（尚未載入模型）"""
+    global audio_pipeline
+    audio_pipeline = AudioPipeline(settings, on_transcript=on_transcript)
+
+
+async def shutdown_pipeline():
+    """App 關閉時停止 Audio Pipeline"""
+    if audio_pipeline:
+        await audio_pipeline.stop()
+
+
+# ── 錄音控制 ──────────────────────────
+
+# 防止「載入模型中」時重複按開始，建立兩場會議
+_start_lock = asyncio.Lock()
+
+
+async def start_local_recording(body: dict = None) -> dict:
+    """開始本機雙軌錄音"""
+    async with _start_lock:
+        return await _start_local_recording(body)
+
+
+async def _start_local_recording(body: dict = None) -> dict:
+    global local_audio, current_meeting_id
+
+    if body is None:
+        body = {}
+
+    if local_audio and local_audio.is_running:
+        return {"error": "已經在錄音中", "ok": False}
+
+    # 首次錄音需 import + 載入 Whisper（約 10 秒以上）；放到 worker thread，
+    # 避免期間整個後端（含 /api/status、WebSocket）停止回應
+    loop = asyncio.get_event_loop()
+    try:
+        await loop.run_in_executor(None, audio_pipeline.transcriber.load)
+    except Exception as e:
+        logger.error(f"Failed to load Whisper model: {e}")
+        return {"error": "語音模型載入失敗，請確認設定中的 Whisper 模型與運算裝置（詳細原因見後端 log）", "ok": False}
+
+    # 建立會議記錄
+    session = get_session()
+    try:
+        meeting = Meeting(
+            title=f"本機錄音 — {datetime.now().strftime('%H:%M')}",
+            platform="local",
+            channel_name="local",
+            status="recording",
+            started_at=datetime.utcnow(),
+        )
+        session.add(meeting)
+        session.commit()
+        current_meeting_id = meeting.id
+    except Exception as e:
+        session.rollback()
+        logger.error(f"Failed to create meeting: {e}")
+        return {"error": "建立會議記錄失敗，請確認資料庫檔案可寫入（詳細原因見後端 log）", "ok": False}
+    finally:
+        session.close()
+
+    # 啟動 Audio Pipeline（模型已在上方載入，這裡不會阻塞）
+    audio_pipeline.start(loop)
+
+    # 啟動本機錄音
+    fresh_settings = load_settings()
+    local_audio = LocalAudioCapture(on_chunk=on_local_audio_chunk)
+
+    # 處理前端傳來的參數（如果是 -1 或 None 就使用設定檔的預設值）
+    mic_idx = body.get("mic_index")
+    lb_idx = body.get("loopback_index")
+
+    if mic_idx is None or mic_idx == -1:
+        mic_idx = fresh_settings.mic_device_index
+    if lb_idx is None or lb_idx == -1:
+        lb_idx = fresh_settings.loopback_device_index
+
+    opened = local_audio.start(
+        mic_index=mic_idx if mic_idx != -1 else None,
+        loopback_index=lb_idx if lb_idx != -1 else None,
+        my_name=body.get("my_name") or fresh_settings.my_speaker_name,
+    )
+
+    # 兩軌都沒開成功 → 不要假裝在錄音：回滾並回報錯誤
+    if not opened["mic"] and not opened["loopback"]:
+        local_audio.stop()
+        local_audio = None
+        await audio_pipeline.stop()
+        session = get_session()
+        try:
+            meeting = session.get(Meeting, current_meeting_id)
+            if meeting:
+                session.delete(meeting)
+                session.commit()
+        except Exception:
+            session.rollback()
+        finally:
+            session.close()
+        current_meeting_id = None
+        logger.error("Local recording aborted: no audio device could be opened.")
+        return {"error": "無法開啟任何錄音裝置（麥克風與系統音訊皆失敗），請到設定檢查裝置", "ok": False}
+
+    # 推送 meeting_start 事件
+    await transcript_api.broadcast_meeting_event("meeting_start", {
+        "meeting_id": current_meeting_id,
+        "channel_name": "本機錄音",
+        "members": {},
+    })
+
+    logger.info(f"Local recording started. Meeting: {current_meeting_id}")
+    return {"ok": True, "meeting_id": current_meeting_id, "devices": opened}
+
+
+async def stop_local_recording() -> dict:
+    """停止本機錄音"""
+    global local_audio, current_meeting_id
+
+    if not local_audio or not local_audio.is_running:
+        return {"error": "目前沒有在錄音", "ok": False}
+
+    local_audio.stop()
+    local_audio = None
+
+    if audio_pipeline:
+        await audio_pipeline.stop()
+
+    # 更新會議狀態
+    if current_meeting_id:
+        session = get_session()
+        try:
+            meeting = session.get(Meeting, current_meeting_id)
+            if meeting:
+                meeting.status = "completed"
+                meeting.stopped_at = datetime.utcnow()
+                if meeting.started_at:
+                    meeting.duration_sec = round(
+                        (meeting.stopped_at - meeting.started_at).total_seconds(), 1
+                    )
+                session.commit()
+        except Exception:
+            session.rollback()
+        finally:
+            session.close()
+
+    meeting_id = current_meeting_id
+    current_meeting_id = None
+
+    logger.info(f"Local recording stopped. Meeting: {meeting_id}")
+    return {"ok": True, "meeting_id": meeting_id}

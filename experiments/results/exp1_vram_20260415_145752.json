@@ -1,0 +1,114 @@
+{
+  "system_info": {
+    "timestamp": "2026-04-15T14:53:17.757930",
+    "cpu_cores": 20,
+    "ram_total_gb": 15.6,
+    "ram_available_gb": 1.6
+  },
+  "tests": [
+    {
+      "model": "whisper-tiny",
+      "status": "OK",
+      "load_time_sec": 1.21,
+      "vram_baseline_mb": 0,
+      "vram_after_load_mb": 0,
+      "vram_after_infer_mb": 0,
+      "vram_delta_mb": 0,
+      "inference_time_sec": 0.88,
+      "sample_output": ""
+    },
+    {
+      "model": "whisper-small",
+      "status": "OK",
+      "load_time_sec": 16.15,
+      "vram_baseline_mb": 0,
+      "vram_after_load_mb": 0,
+      "vram_after_infer_mb": 0,
+      "vram_delta_mb": 0,
+      "inference_time_sec": 0.4,
+      "sample_output": "字幕by索兰娅"
+    },
+    {
+      "model": "whisper-medium",
+      "status": "OK",
+      "load_time_sec": 43.93,
+      "vram_baseline_mb": 0,
+      "vram_after_load_mb": 0,
+      "vram_after_infer_mb": 0,
+      "vram_delta_mb": 0,
+      "inference_time_sec": 0.6,
+      "sample_output": "by bwd6"
+    },
+    {
+      "model": "whisper-large-v3",
+      "status": "OK",
+      "load_time_sec": 86.86,
+      "vram_baseline_mb": 0,
+      "vram_after_load_mb": 0,
+      "vram_after_infer_mb": 0,
+      "vram_delta_mb": 0,
+      "inference_time_sec": 0.58,
+      "sample_output": ""
+    },
+    {
+      "model": "onnxruntime-embedding",
+      "status": "OK (CPU mode — no GPU embedding model downloaded yet)",
+      "load_time_sec": 0.15,
+      "vram_baseline_mb": 0,
+      "vram_after_load_mb": 0,
+      "vram_delta_mb": 0,
+      "note": "embedding 在 6GB 設備上建議跑 CPU，不佔 VRAM"
+    },
+    {
+      "test": "sustained-small",
+      "status": "OK",
+      "duration_min": 2.0,
+      "total_inferences": 583,
+      "errors": [],
+      "vram_leak_mb": 0,
+      "vram_max_mb": 0,
+      "vram_samples": [
+        {
+          "elapsed_sec": 0.3,
+          "vram_mb": 0,
+          "inference_ms": 278
+        },
+        {
+          "elapsed_sec": 0.5,
+          "vram_mb": 0,
+          "inference_ms": 241
+        },
+        {
+          "elapsed_sec": 0.8,
+          "vram_mb": 0,
+          "inference_ms": 273
+        },
+        "...",
+        {
+          "elapsed_sec": 119.6,
+          "vram_mb": 0,
+          "inference_ms": 207
+        },
+        {
+          "elapsed_sec": 119.9,
+          "vram_mb": 0,
+          "inference_ms": 241
+        },
+        {
+          "elapsed_sec": 120.0,
+          "vram_mb": 0,
+          "inference_ms": 175
+        }
+      ],
+      "avg_inference_ms": 204
+    },
+    {
+      "test": "dual-load-tiny",
+      "status": "FAIL: Torch not compiled with CUDA enabled"
+    },
+    {
+      "test": "dual-load-small",
+      "status": "FAIL: Torch not compiled with CUDA enabled"
+    }
+  ]
+}

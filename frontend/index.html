@@ -1,0 +1,3095 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MeetingOS — 控制中心</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+  /* ── Theme: Dark (default) ───────── */
+  :root {
+    --bg-900: #0a0c12;
+    --bg-800: #111420;
+    --bg-700: #181c2e;
+    --bg-600: #1f2440;
+    --bg-500: #252b4a;
+    --border: rgba(99,120,255,0.15);
+    --border-hover: rgba(99,120,255,0.4);
+    --accent: #6378ff;
+    --accent-glow: rgba(99,120,255,0.25);
+    --accent2: #a78bfa;
+    --success: #22d3a5;
+    --success-bg: rgba(34,211,165,0.1);
+    --warning: #f59e0b;
+    --danger: #f87171;
+    --danger-bg: rgba(248,113,113,0.1);
+    --text-primary: #e8eaf6;
+    --text-secondary: #8892b0;
+    --text-muted: #556080;
+    --recording: #ff4c6e;
+    --recording-glow: rgba(255,76,110,0.4);
+    --shadow: rgba(0,0,0,0.5);
+  }
+
+  /* ── Theme: Light ─────────────────── */
+  [data-theme="light"] {
+    --bg-900: #f0f2f8;
+    --bg-800: #ffffff;
+    --bg-700: #f5f7ff;
+    --bg-600: #eaedfa;
+    --bg-500: #dde1f5;
+    --border: rgba(99,120,255,0.18);
+    --border-hover: rgba(99,120,255,0.5);
+    --accent: #4f63e8;
+    --accent-glow: rgba(79,99,232,0.2);
+    --accent2: #7c5cbf;
+    --success: #0fa87a;
+    --success-bg: rgba(15,168,122,0.1);
+    --warning: #d97706;
+    --danger: #dc2626;
+    --danger-bg: rgba(220,38,38,0.08);
+    --text-primary: #1a1f3c;
+    --text-secondary: #4a5380;
+    --text-muted: #8891b8;
+    --recording: #e0264b;
+    --recording-glow: rgba(224,38,75,0.3);
+    --shadow: rgba(99,120,255,0.12);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Inter', sans-serif;
+    background: var(--bg-900);
+    color: var(--text-primary);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    user-select: none;
+    /* 主题切換平滞動畫 */
+    transition: background 0.3s ease, color 0.3s ease;
+  }
+
+  /* 所有背景元素一起平滞 */
+  *, *::before, *::after {
+    transition:
+      background-color 0.25s ease,
+      border-color 0.25s ease,
+      color 0.2s ease,
+      box-shadow 0.25s ease;
+  }
+  /* 但不要利用 transition 影響動畫 */
+  .rec-dot, .status-indicator, .int-dot { transition: background 0.3s, box-shadow 0.3s !important; }
+
+  /* ── Titlebar ─────────────────────── */
+  .titlebar {
+    background: var(--bg-800);
+    border-bottom: 1px solid var(--border);
+    padding: 0 16px;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  .logo {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+    background: linear-gradient(135deg, #6378ff, #a78bfa);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .mode-selector {
+    position: relative;
+    margin-left: 4px;
+  }
+
+  .mode-btn {
+    display: flex; align-items: center; gap: 8px;
+    padding: 5px 12px;
+    background: var(--bg-600);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text-secondary);
+    font-size: 12px; font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s;
+    font-family: inherit;
+  }
+  .mode-btn:hover { border-color: var(--border-hover); color: var(--text-primary); }
+  .mode-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .mode-caret { font-size: 9px; color: var(--text-muted); transition: transform 0.2s; }
+  .mode-selector.open .mode-caret { transform: rotate(180deg); }
+
+  .mode-dropdown {
+    display: none;
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    background: var(--bg-700);
+    border: 1px solid var(--border-hover);
+    border-radius: 12px;
+    padding: 8px;
+    min-width: 240px;
+    z-index: 999;
+    box-shadow: 0 16px 48px var(--shadow);
+    animation: fadeIn 0.15s ease;
+  }
+  .mode-selector.open .mode-dropdown { display: block; }
+
+  @keyframes fadeIn { from { opacity:0; transform:translateY(-4px) } to { opacity:1; transform:translateY(0) } }
+
+  .mode-option {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  .mode-option:hover { background: var(--bg-500); }
+  .mode-option.active { background: var(--accent-glow); }
+  .mode-radio { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--text-muted); flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+  .mode-option.active .mode-radio { border-color: var(--accent); }
+  .mode-option.active .mode-radio::after { content:''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .mode-info { flex: 1; }
+  .mode-name { font-size: 13px; font-weight: 500; }
+  .mode-desc { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+  .mode-dropdown-footer { padding: 8px 12px 4px; font-size: 11px; color: var(--warning); display: flex; gap: 6px; align-items: center; }
+  .mode-dropdown-actions { display: flex; gap: 8px; padding: 4px 8px 4px; }
+
+  .system-status {
+    display: flex; align-items: center; gap: 8px;
+    margin-left: 8px;
+    font-size: 12px; color: var(--text-muted);
+  }
+  .status-indicator { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
+  .status-indicator.running { background: var(--success); box-shadow: 0 0 8px var(--success); animation: pulse-green 2s infinite; }
+  @keyframes pulse-green { 0%,100% { box-shadow: 0 0 6px var(--success); } 50% { box-shadow: 0 0 14px var(--success); } }
+
+  .sys-btn {
+    padding: 5px 14px; border-radius: 8px;
+    font-size: 12px; font-weight: 600; cursor: pointer;
+    border: none; transition: all 0.2s; font-family: inherit;
+  }
+  .sys-btn.start { background: var(--success); color: #0a1a16; }
+  .sys-btn.start:hover { background: #1ff5bc; box-shadow: 0 0 16px rgba(34,211,165,0.4); }
+  .sys-btn.stop { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger); }
+  .sys-btn.stop:hover { background: rgba(248,113,113,0.2); }
+
+  /* 主题切換按鈕 */
+  .theme-toggle {
+    margin-left: auto;
+    width: 68px; height: 32px;
+    position: relative;
+    flex-shrink: 0;
+  }
+  .theme-toggle input { display: none; }
+  .theme-track {
+    display: flex; align-items: center;
+    width: 68px; height: 32px;
+    background: var(--bg-600);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    cursor: pointer;
+    padding: 3px 4px;
+    gap: 0;
+    position: relative;
+    overflow: hidden;
+  }
+  .theme-track:hover { border-color: var(--border-hover); }
+  .theme-thumb {
+    width: 24px; height: 24px;
+    border-radius: 50%;
+    background: var(--accent);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px;
+    position: absolute;
+    left: 4px;
+    transition: left 0.3s cubic-bezier(0.34,1.56,0.64,1), background 0.3s;
+    box-shadow: 0 2px 8px var(--accent-glow);
+    z-index: 1;
+  }
+  [data-theme="light"] .theme-thumb { left: 38px; background: var(--warning); box-shadow: 0 2px 8px rgba(217,119,6,0.4); }
+  .theme-icons {
+    display: flex; width: 100%; justify-content: space-between;
+    padding: 0 4px;
+    font-size: 13px;
+    position: relative; z-index: 0;
+  }
+
+  /* ── Integration Bar ──────────────── */
+  .integration-bar {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 16px;
+    background: var(--bg-800);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .int-label { font-size: 11px; color: var(--text-muted); font-weight: 500; margin-right: 4px; }
+
+  .integration-chip {
+    position: relative;
+    display: flex; align-items: center;
+  }
+
+  .int-btn {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 10px 4px 8px;
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    background: var(--bg-600);
+    font-size: 11px; font-weight: 600; cursor: pointer;
+    transition: all 0.2s; color: var(--text-secondary);
+    font-family: inherit;
+  }
+  .int-btn:hover { border-color: var(--border-hover); }
+  .int-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); transition: background 0.3s; }
+  .int-dot.on { background: var(--success); box-shadow: 0 0 6px var(--success); }
+  .int-status-text { font-size: 10px; }
+
+  .int-panel {
+    display: none;
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    background: var(--bg-700);
+    border: 1px solid var(--border-hover);
+    border-radius: 12px;
+    padding: 16px;
+    width: 340px;
+    z-index: 998;
+    box-shadow: 0 16px 48px var(--shadow);
+    animation: fadeIn 0.15s ease;
+  }
+  .integration-chip.open .int-panel { display: block; }
+
+  .int-panel-title { font-size: 13px; font-weight: 700; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
+  .int-field { margin-bottom: 12px; }
+  .int-field label { font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px; }
+  .int-field input {
+    width: 100%; padding: 7px 10px;
+    background: var(--bg-600); border: 1px solid var(--border);
+    border-radius: 8px; color: var(--text-primary); font-size: 12px; font-family: inherit;
+    transition: border-color 0.2s;
+  }
+  .int-field input:focus { outline: none; border-color: var(--accent); }
+  .int-webhook { font-size: 11px; color: var(--text-muted); margin-bottom: 12px; line-height: 1.5; }
+  .int-webhook code { background: var(--bg-600); padding: 2px 6px; border-radius: 4px; color: var(--accent2); font-size: 10px; }
+  .int-divider { height: 1px; background: var(--border); margin: 12px 0; }
+  .int-status-row { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 12px; }
+  .int-connected { color: var(--success); font-weight: 500; }
+  .int-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+  .btn-secondary {
+    padding: 6px 14px; border-radius: 8px; border: 1px solid var(--border);
+    background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500;
+    cursor: pointer; transition: all 0.2s; font-family: inherit;
+  }
+  .btn-secondary:hover { border-color: var(--border-hover); color: var(--text-primary); }
+  .btn-primary {
+    padding: 6px 14px; border-radius: 8px; border: none;
+    background: var(--accent); color: white; font-size: 12px; font-weight: 600;
+    cursor: pointer; transition: all 0.2s; font-family: inherit;
+  }
+  .btn-primary:hover { background: #7c8fff; box-shadow: 0 0 16px var(--accent-glow); }
+  .btn-danger {
+    padding: 6px 14px; border-radius: 8px; border: 1px solid var(--danger);
+    background: var(--danger-bg); color: var(--danger); font-size: 12px; font-weight: 500;
+    cursor: pointer; transition: all 0.2s; font-family: inherit;
+  }
+  .btn-danger:hover { background: rgba(248,113,113,0.2); }
+
+  /* ── Main Area ─────────────────────── */
+  .main {
+    flex: 1; display: grid;
+    grid-template-columns: 1fr 300px;
+    gap: 0; overflow: hidden;
+  }
+
+  .left-panel {
+    display: flex; flex-direction: column;
+    border-right: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  /* Recording bar */
+  .recording-bar {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 12px;
+    background: var(--bg-800);
+    flex-shrink: 0;
+  }
+  .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-muted); flex-shrink: 0; transition: all 0.3s; }
+  .rec-dot.active { background: var(--recording); box-shadow: 0 0 12px var(--recording-glow); animation: rec-pulse 1.5s infinite; }
+  @keyframes rec-pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+  .rec-timer { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-primary); min-width: 84px; }
+  .rec-status { font-size: 11px; color: var(--text-muted); }
+  .rec-controls { display: flex; gap: 8px; margin-left: auto; }
+  .rec-btn {
+    display: flex; align-items: center; gap: 6px;
+    padding: 7px 16px; border-radius: 8px; border: none;
+    font-size: 12px; font-weight: 600; cursor: pointer;
+    transition: all 0.2s; font-family: inherit;
+  }
+  .rec-btn.start-rec { background: var(--recording); color: white; }
+  .rec-btn.start-rec:hover { background: #ff6b85; box-shadow: 0 0 20px var(--recording-glow); }
+  .rec-btn.pause-rec { background: var(--bg-600); border: 1px solid var(--border); color: var(--text-secondary); }
+  .rec-btn.pause-rec:hover { border-color: var(--border-hover); color: var(--text-primary); }
+  .rec-btn.stop-rec { background: var(--bg-600); border: 1px solid var(--border); color: var(--danger); }
+  .rec-btn.stop-rec:hover { background: var(--danger-bg); }
+
+  /* Panels */
+  .panels-area {
+    flex: 1; overflow-y: auto; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .panels-area::-webkit-scrollbar { width: 4px; }
+  .panels-area::-webkit-scrollbar-thumb { background: var(--bg-500); border-radius: 2px; }
+
+  .panel {
+    background: var(--bg-700);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .panel-header {
+    padding: 10px 14px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    background: var(--bg-800);
+    transition: background 0.15s;
+  }
+  .panel-header:hover { background: var(--bg-600); }
+  .panel-title { font-size: 11px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; display: flex; align-items: center; gap: 6px; }
+  .panel-collapse { font-size: 10px; color: var(--text-muted); transition: transform 0.2s; }
+  .panel.collapsed .panel-collapse { transform: rotate(-90deg); }
+  .panel-body { padding: 10px 12px; }
+  .panel.collapsed .panel-body { display: none; }
+
+  /* Transcript */
+  .transcript-area { max-height: 180px; overflow-y: auto; padding: 2px 0; }
+  .transcript-area::-webkit-scrollbar { width: 3px; }
+  .transcript-area::-webkit-scrollbar-thumb { background: var(--bg-500); }
+  .seg {
+    display: flex; gap: 10px; padding: 5px 0;
+    border-bottom: 1px solid rgba(99,120,255,0.06);
+  }
+  .seg:last-child { border-bottom: none; }
+  .seg-time { font-size: 10px; color: var(--text-muted); font-variant-numeric: tabular-nums; min-width: 44px; padding-top: 2px; }
+  .seg-speaker { font-size: 11px; font-weight: 700; color: var(--accent2); min-width: 52px; }
+  .seg-text { font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
+
+  /* Source selector (F5a) */
+  .source-list { display: flex; flex-direction: column; gap: 6px; }
+  .source-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 6px 8px; border-radius: 8px;
+    background: var(--bg-600); border: 1px solid var(--border);
+    transition: border-color 0.2s;
+  }
+  .source-row.active { border-color: rgba(99,120,255,0.35); }
+  .source-checkbox { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+  .source-icon { font-size: 14px; }
+  .source-name { font-size: 12px; flex: 1; }
+  .source-actions { display: flex; gap: 4px; }
+  .src-btn {
+    padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg-500); color: var(--text-muted);
+    font-size: 10px; cursor: pointer; transition: all 0.15s; font-family: inherit;
+  }
+  .src-btn:hover { border-color: var(--border-hover); color: var(--text-primary); }
+
+  /* Region selector (F5b) */
+  .region-list { display: flex; flex-direction: column; gap: 6px; }
+  .region-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 6px 8px; border-radius: 8px;
+    background: var(--bg-600); border: 1px solid var(--border);
+  }
+  .region-name { font-size: 11px; min-width: 70px; }
+  .region-select {
+    flex: 1; padding: 4px 8px; border-radius: 6px;
+    background: var(--bg-500); border: 1px solid var(--border);
+    color: var(--text-primary); font-size: 11px; font-family: inherit; cursor: pointer;
+  }
+  .region-custom-btn {
+    padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg-500); color: var(--text-muted);
+    font-size: 10px; cursor: pointer; font-family: inherit;
+    transition: all 0.15s;
+  }
+  .region-custom-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .region-presets { display: flex; gap: 4px; flex-wrap: wrap; padding: 6px 0 2px; }
+  .preset-btn {
+    padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg-600); color: var(--text-muted);
+    font-size: 10px; cursor: pointer; transition: all 0.15s; font-family: inherit;
+  }
+  .preset-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ── Right Panel (AI) ─────────────── */
+  .right-panel {
+    display: flex; flex-direction: column;
+    background: var(--bg-800);
+    overflow: hidden;
+  }
+
+  .ai-header {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 8px;
+    flex-shrink: 0;
+  }
+  .ai-icon { font-size: 16px; }
+  .ai-title { font-size: 12px; font-weight: 700; }
+  .session-selector {
+    display: flex; align-items: center; gap: 6px; margin-left: auto;
+  }
+  .session-select {
+    padding: 3px 24px 3px 8px; border-radius: 6px;
+    background: var(--bg-600); border: 1px solid var(--border);
+    color: var(--text-primary); font-size: 11px; font-family: inherit; cursor: pointer;
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%238892b0'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 6px center;
+  }
+  .new-session-btn {
+    width: 22px; height: 22px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--bg-600);
+    color: var(--accent); font-size: 14px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: all 0.15s;
+  }
+  .new-session-btn:hover { border-color: var(--accent); background: var(--accent-glow); }
+
+  .chat-area {
+    flex: 1; overflow-y: auto; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .chat-area::-webkit-scrollbar { width: 3px; }
+  .chat-area::-webkit-scrollbar-thumb { background: var(--bg-500); border-radius: 2px; }
+
+  .chat-bubble { max-width: 100%; }
+  .chat-q { font-size: 12px; color: var(--text-muted); margin-bottom: 4px; font-style: italic; }
+  .chat-a {
+    background: var(--bg-600); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px; font-size: 12px; line-height: 1.6;
+  }
+  .chat-sources { font-size: 10px; color: var(--text-muted); margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+  .source-tag { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--bg-500); margin: 2px 2px 0 0; }
+  .stream-cursor { animation: blink-cursor 0.6s steps(2) infinite; color: var(--accent); font-weight: bold; }
+  @keyframes blink-cursor { 0%,100%{opacity:1} 50%{opacity:0} }
+  .suggestions { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+  .sugg-label { font-size: 10px; color: var(--accent2); margin-bottom: 2px; }
+  .sugg-btn {
+    text-align: left; padding: 5px 8px; border-radius: 6px;
+    border: 1px solid rgba(167,139,250,0.3); background: rgba(167,139,250,0.07);
+    color: var(--text-secondary); font-size: 11px; cursor: pointer;
+    transition: all 0.15s; font-family: inherit;
+  }
+  .sugg-btn:hover { border-color: var(--accent2); color: var(--accent2); }
+
+  .chat-input-area {
+    padding: 10px 12px;
+    border-top: 1px solid var(--border);
+    display: flex; gap: 8px; flex-shrink: 0;
+  }
+  .chat-input {
+    flex: 1; padding: 8px 10px; border-radius: 8px;
+    background: var(--bg-600); border: 1px solid var(--border);
+    color: var(--text-primary); font-size: 12px; font-family: inherit;
+    transition: border-color 0.2s; resize: none; height: 36px;
+  }
+  .chat-input:focus { outline: none; border-color: var(--accent); }
+  .send-btn {
+    padding: 0 14px; border-radius: 8px; border: none;
+    background: var(--accent); color: white; font-size: 13px; cursor: pointer;
+    transition: all 0.2s;
+  }
+  .send-btn:hover { background: #7c8fff; box-shadow: 0 0 16px var(--accent-glow); }
+
+  /* Summary panel */
+  .summary-area {
+    border-top: 1px solid var(--border);
+    padding: 10px 12px;
+    flex-shrink: 0; max-height: 140px; overflow-y: auto;
+  }
+  .summary-title { font-size: 10px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+  .summary-item { font-size: 11px; color: var(--text-secondary); line-height: 1.5; padding: 2px 0; display: flex; gap: 6px; }
+  .summary-item::before { content: '•'; color: var(--accent); flex-shrink: 0; }
+
+  /* Overlay */
+  .overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.6); z-index: 990;
+    backdrop-filter: blur(4px);
+  }
+  .overlay.visible { display: block; }
+
+  /* Toast */
+  .toast-area { position: fixed; bottom: 20px; right: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; }
+  .toast {
+    padding: 10px 16px; border-radius: 10px;
+    background: var(--bg-600); border: 1px solid var(--border);
+    font-size: 12px; color: var(--text-primary);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    animation: slideIn 0.2s ease;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .toast.success { border-color: rgba(34,211,165,0.4); }
+  .toast.error { border-color: rgba(248,113,113,0.4); }
+  @keyframes slideIn { from { opacity:0; transform:translateX(20px) } to { opacity:1; transform:translateX(0) } }
+
+  /* ── Live Subtitle Panel ──────────── */
+  .subtitle-panel {
+    position: fixed;
+    bottom: 0; left: 0; right: 0;
+    height: 160px;
+    background: linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.85) 30%, rgba(0,0,0,0.95) 100%);
+    backdrop-filter: blur(12px);
+    z-index: 900;
+    display: flex;
+    flex-direction: column;
+    transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s;
+    pointer-events: auto;
+  }
+  .subtitle-panel.hidden {
+    transform: translateY(100%);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .subtitle-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 20px 4px;
+    flex-shrink: 0;
+  }
+  .subtitle-title {
+    font-size: 10px;
+    font-weight: 600;
+    color: rgba(255,255,255,0.5);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .subtitle-live-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--recording);
+    animation: rec-pulse 1.5s infinite;
+  }
+  .subtitle-toggle-btn {
+    background: none; border: none;
+    color: rgba(255,255,255,0.4);
+    font-size: 16px; cursor: pointer;
+    padding: 4px;
+    transition: color 0.15s;
+  }
+  .subtitle-toggle-btn:hover { color: white; }
+
+  .subtitle-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0 20px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    scroll-behavior: smooth;
+  }
+  .subtitle-scroll::-webkit-scrollbar { width: 3px; }
+  .subtitle-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 2px; }
+
+  .sub-line {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    animation: subFadeIn 0.3s ease;
+    padding: 3px 0;
+  }
+  @keyframes subFadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .sub-speaker {
+    font-size: 12px;
+    font-weight: 700;
+    min-width: 80px;
+    text-align: right;
+    flex-shrink: 0;
+    padding-top: 1px;
+  }
+  .sub-text {
+    font-size: 15px;
+    line-height: 1.5;
+    color: rgba(255,255,255,0.95);
+    text-shadow: 0 1px 4px rgba(0,0,0,0.6);
+  }
+  .sub-time {
+    font-size: 10px;
+    color: rgba(255,255,255,0.3);
+    min-width: 40px;
+    padding-top: 3px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Speaker colors — 自動循環 */
+  .sub-speaker.s0 { color: #a78bfa; }
+  .sub-speaker.s1 { color: #22d3a5; }
+  .sub-speaker.s2 { color: #f59e0b; }
+  .sub-speaker.s3 { color: #f87171; }
+  .sub-speaker.s4 { color: #60a5fa; }
+  .sub-speaker.s5 { color: #fb7185; }
+  .sub-speaker.s6 { color: #34d399; }
+  .sub-speaker.s7 { color: #fbbf24; }
+
+  /* 字幕按鈕 (錄音控制列中) */
+  .subtitle-btn {
+    display: flex; align-items: center; gap: 5px;
+    padding: 5px 12px; border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-600);
+    color: var(--text-secondary);
+    font-size: 11px; font-weight: 500;
+    cursor: pointer; transition: all 0.2s;
+    font-family: inherit;
+  }
+  .subtitle-btn:hover { border-color: var(--border-hover); color: var(--text-primary); }
+  .subtitle-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-glow); }
+
+  /* WebSocket 連線狀態 */
+  .ws-status {
+    display: flex; align-items: center; gap: 4px;
+    font-size: 10px; color: var(--text-muted);
+    margin-left: 8px;
+  }
+  .ws-dot {
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--danger);
+    transition: background 0.3s;
+  }
+  .ws-dot.connected { background: var(--success); }
+
+  /* ── Recording Indicator ─────── */
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+  .source-row.recording {
+    border-left: 3px solid var(--recording);
+    background: var(--danger-bg);
+  }
+  .rec-indicator {
+    color: var(--recording);
+    font-size: 11px;
+    font-weight: 700;
+    margin-left: 8px;
+    animation: blink 1s infinite;
+  }
+
+  /* ── Live Preview Windows ────── */
+  .preview-container {
+    position: fixed;
+    bottom: 180px;
+    right: 20px;
+    z-index: 900;
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 10px;
+    pointer-events: none;
+  }
+  .preview-window {
+    pointer-events: all;
+    width: 280px;
+    background: var(--bg-700);
+    border: 1px solid var(--border-hover);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    cursor: move;
+    transition: box-shadow 0.2s;
+  }
+  .preview-window:hover {
+    box-shadow: 0 8px 40px rgba(99,120,255,0.3);
+  }
+  .preview-window.dragging {
+    opacity: 0.85;
+    box-shadow: 0 12px 48px rgba(99,120,255,0.4);
+  }
+  .preview-titlebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background: var(--bg-600);
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    user-select: none;
+  }
+  .preview-titlebar .preview-rec-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--recording);
+    animation: blink 1s infinite;
+    margin-right: 6px;
+    display: inline-block;
+  }
+  .preview-titlebar .preview-title {
+    display: flex;
+    align-items: center;
+  }
+  .preview-close {
+    background: none; border: none;
+    color: var(--text-muted);
+    font-size: 14px; cursor: pointer;
+    padding: 0 4px;
+    transition: color 0.2s;
+  }
+  .preview-close:hover { color: var(--danger); }
+  .preview-video {
+    width: 100%;
+    display: block;
+    background: #000;
+    aspect-ratio: 16/9;
+  }
+
+  /* ── Filename Prompt Modal ───── */
+  .modal-overlay {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.6);
+    z-index: 10000;
+    display: flex; align-items: center; justify-content: center;
+    backdrop-filter: blur(4px);
+  }
+  .modal-box {
+    background: var(--bg-700);
+    border: 1px solid var(--border-hover);
+    border-radius: 14px;
+    padding: 24px 28px;
+    width: 380px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+  }
+  .modal-title {
+    font-size: 15px; font-weight: 600;
+    color: var(--text-primary);
+    margin-bottom: 12px;
+  }
+  .modal-input {
+    width: 100%; padding: 10px 12px;
+    background: var(--bg-800);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 13px; font-family: inherit;
+    outline: none;
+    margin-bottom: 8px;
+    transition: border-color 0.2s;
+  }
+  .modal-input:focus { border-color: var(--accent); }
+  .modal-hint {
+    font-size: 11px; color: var(--text-muted);
+    margin-bottom: 16px;
+  }
+  .modal-actions {
+    display: flex; gap: 8px; justify-content: flex-end;
+  }
+  .modal-btn {
+    padding: 8px 18px;
+    border-radius: 8px;
+    border: none; cursor: pointer;
+    font-size: 12px; font-weight: 600;
+    font-family: inherit;
+    transition: all 0.2s;
+  }
+  .modal-btn.primary {
+    background: var(--accent);
+    color: #fff;
+  }
+  .modal-btn.primary:hover { filter: brightness(1.15); }
+  .modal-btn.secondary {
+    background: var(--bg-600);
+    color: var(--text-secondary);
+  }
+  .modal-btn.secondary:hover { background: var(--bg-500); }
+
+  /* ── File Browser Panel ──────── */
+  .file-browser {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.6);
+    z-index: 9500;
+    display: flex; align-items: center; justify-content: center;
+    backdrop-filter: blur(4px);
+  }
+  .file-browser.hidden { display: none; }
+  .file-browser-box {
+    background: var(--bg-700);
+    border: 1px solid var(--border-hover);
+    border-radius: 14px;
+    width: 600px; max-height: 70vh;
+    display: flex; flex-direction: column;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    overflow: hidden;
+  }
+  .fb-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .fb-title { font-size: 15px; font-weight: 600; color: var(--text-primary); }
+  .fb-tabs {
+    display: flex; gap: 4px;
+    padding: 8px 20px 0;
+  }
+  .fb-tab {
+    padding: 6px 16px;
+    border-radius: 8px 8px 0 0;
+    border: none; cursor: pointer;
+    font-size: 12px; font-weight: 500;
+    font-family: inherit;
+    background: var(--bg-600);
+    color: var(--text-muted);
+    transition: all 0.2s;
+  }
+  .fb-tab.active {
+    background: var(--bg-800);
+    color: var(--accent);
+  }
+  .fb-list {
+    flex: 1; overflow-y: auto;
+    padding: 8px 12px;
+  }
+  .fb-empty {
+    text-align: center; padding: 30px;
+    color: var(--text-muted); font-size: 13px;
+  }
+  .fb-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    transition: background 0.15s;
+  }
+  .fb-item:hover { background: var(--bg-600); }
+  .fb-icon { font-size: 18px; }
+  .fb-info { flex: 1; min-width: 0; }
+  .fb-name {
+    font-size: 13px; font-weight: 500;
+    color: var(--text-primary);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .fb-meta {
+    font-size: 11px; color: var(--text-muted);
+    margin-top: 2px;
+  }
+  .fb-actions { display: flex; gap: 4px; }
+  .fb-action-btn {
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: none; cursor: pointer;
+    font-size: 11px;
+    background: var(--bg-500);
+    color: var(--text-secondary);
+    font-family: inherit;
+    transition: all 0.2s;
+  }
+  .fb-action-btn:hover { background: var(--accent); color: #fff; }
+  .fb-action-btn.delete:hover { background: var(--danger); }
+
+  /* ── Settings Form ───────────── */
+  .s-section {
+    font-size: 12px; font-weight: 600;
+    color: var(--accent);
+    margin: 14px 0 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .s-section:first-child { margin-top: 0; }
+  .s-row {
+    display: flex; align-items: center; gap: 10px;
+    margin-bottom: 8px;
+  }
+  .s-label {
+    flex: 0 0 140px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    text-align: right;
+  }
+  .s-val {
+    display: inline-block;
+    background: var(--accent-glow);
+    color: var(--accent);
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    margin-left: 4px;
+  }
+  .s-row .modal-input {
+    flex: 1;
+  }
+</style>
+</head>
+<body>
+
+<!-- ── Titlebar ─────────────────────────────── -->
+<div class="titlebar">
+  <span class="logo">⬡ MeetingOS</span>
+
+  <!-- Mode Selector -->
+  <div class="mode-selector" id="modeSelector">
+    <button class="mode-btn" onclick="toggleMode()">
+      <span class="mode-dot"></span>
+      <span id="modeLabel">Standalone</span>
+      <span class="mode-caret">▼</span>
+    </button>
+    <div class="mode-dropdown">
+      <div class="mode-option active" onclick="selectMode('standalone','Standalone','單機本地，完全離線可用',this)">
+        <div class="mode-radio"></div>
+        <div class="mode-info">
+          <div class="mode-name">Standalone</div>
+          <div class="mode-desc">單機本地，完全離線可用</div>
+        </div>
+      </div>
+      <div class="mode-option" onclick="selectMode('lan','LAN','區域網路多機，多人同時使用',this)">
+        <div class="mode-radio"></div>
+        <div class="mode-info">
+          <div class="mode-name">LAN</div>
+          <div class="mode-desc">區域網路多機，多人同時使用</div>
+        </div>
+      </div>
+      <div class="mode-option" onclick="selectMode('cloud','Cloud','雲端多人，跨地域存取',this)">
+        <div class="mode-radio"></div>
+        <div class="mode-info">
+          <div class="mode-name">Cloud</div>
+          <div class="mode-desc">雲端多人，跨地域存取</div>
+        </div>
+      </div>
+      <div class="mode-dropdown-footer">⚠ 切換將重啟後端服務，目前資料自動儲存</div>
+      <div class="mode-dropdown-actions">
+        <button class="btn-secondary" style="flex:1" onclick="closeMode()">取消</button>
+        <button class="btn-primary" style="flex:1" onclick="confirmMode()">確認切換</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- System Status -->
+  <div class="system-status">
+    <div class="status-indicator running" id="sysIndicator"></div>
+    <span id="sysStatusText" style="font-size:11px">系統執行中</span>
+  </div>
+  <button class="sys-btn start" id="sysBtn" style="display:none;" onclick="toggleSystem()">▶ 啟動系統</button>
+
+  <!-- Theme Toggle -->
+  <label class="theme-toggle" title="切換深色/淺色主題">
+    <input type="checkbox" id="themeCheckbox" onchange="toggleTheme()">
+    <div class="theme-track">
+      <div class="theme-thumb" id="themeThumb">🌙</div>
+      <div class="theme-icons"><span>🌙</span><span>☀️</span></div>
+    </div>
+  </label>
+</div>
+
+<!-- ── Integration Bar ──────────────────────── -->
+<div class="integration-bar">
+  <span class="int-label">整合</span>
+
+  <!-- LINE -->
+  <div class="integration-chip" id="lineChip">
+    <button class="int-btn" onclick="toggleIntPanel('line')">
+      <span class="int-dot on" id="lineDot"></span>
+      <span>LINE</span>
+      <span class="int-status-text" id="lineStatus" style="color:var(--success)">ON</span>
+    </button>
+    <div class="int-panel" id="linePanel">
+      <div class="int-panel-title">💬 LINE 設定</div>
+      <div class="int-field">
+        <label>Channel Secret</label>
+        <input type="password" id="lineSecret" placeholder="••••••••••••••••" value="demo_secret" />
+      </div>
+      <div class="int-field">
+        <label>Access Token</label>
+        <input type="password" id="lineToken" placeholder="••••••••••••••••" value="demo_token" />
+      </div>
+      <div class="int-webhook">
+        Webhook URL：<br/>
+        <code>https://your-host/webhook/line</code><br/>
+        <span style="margin-top:4px;display:block">請將此 URL 填入 LINE Developers 後台</span>
+      </div>
+      <div class="int-divider"></div>
+      <div class="int-status-row">
+        <span style="color:var(--text-muted)">狀態：</span>
+        <span class="int-connected">🟢 已連線 ✓</span>
+      </div>
+      <div class="int-actions">
+        <button class="btn-danger" onclick="disconnectIntegration('line')">中斷連線</button>
+        <button class="btn-primary" onclick="closeIntPanel('line')">儲存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Google Classroom -->
+  <div class="integration-chip" id="classroomChip">
+    <button class="int-btn" onclick="toggleIntPanel('classroom')">
+      <span class="int-dot" id="classroomDot" style="background:var(--warning)"></span>
+      <span>Classroom</span>
+      <span class="int-status-text" id="classroomStatus" style="color:var(--warning)">待授權</span>
+    </button>
+    <div class="int-panel" id="classroomPanel">
+      <div class="int-panel-title">🎓 Google Classroom 設定</div>
+      <div class="int-field">
+        <label>Client ID</label>
+        <input type="text" id="gclientId" placeholder="xxx.apps.googleusercontent.com" />
+      </div>
+      <div class="int-divider"></div>
+      <div class="int-status-row">
+        <span style="color:var(--text-muted)">狀態：</span>
+        <span style="color:var(--warning)">🟡 需要 OAuth 授權</span>
+      </div>
+      <div class="int-actions">
+        <button class="btn-secondary" onclick="closeIntPanel('classroom')">取消</button>
+        <button class="btn-primary" onclick="connectIntegration('classroom')">授權 Google 帳號</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Main Area ─────────────────────────────── -->
+<div class="main">
+
+  <!-- Left Panel -->
+  <div class="left-panel">
+
+    <!-- Recording Bar -->
+    <div class="recording-bar">
+      <div class="rec-dot" id="recDot"></div>
+      <span class="rec-timer" id="recTimer">00:00:00</span>
+      <span class="rec-status" id="recStatusText">尚未錄製</span>
+      <div class="rec-controls">
+        <button class="rec-btn start-rec" id="recBtn" onclick="startLocalRec()">⏺ 開始錄製</button>
+        <button class="rec-btn pause-rec" id="pauseBtn" onclick="togglePause()" style="display:none">⏸ 暫停</button>
+        <button class="rec-btn stop-rec" id="stopBtn" onclick="stopRecord()" style="display:none">⏹ 停止</button>
+        <button class="subtitle-btn" id="subtitleBtn" onclick="toggleSubtitle()" title="即時字幕">💬 字幕</button>
+        <button class="subtitle-btn" id="filesBtn" onclick="toggleFileBrowser()" title="檔案管理">📁 檔案</button>
+        <button class="subtitle-btn" id="historyBtn" onclick="toggleMeetingHistory()" title="歷史會議回放">📂 歷史</button>
+        <button class="subtitle-btn" id="settingsBtn" onclick="toggleSettings()" title="系統設定">⚙️ 設定</button>
+        <span class="ws-status"><span class="ws-dot" id="wsDot"></span><span id="wsLabel">離線</span></span>
+      </div>
+    </div>
+
+    <div class="panels-area">
+
+      <!-- Transcript Panel -->
+      <div class="panel" id="transcriptPanel">
+        <div class="panel-header" onclick="togglePanel('transcriptPanel')">
+          <span class="panel-title">📝 即時轉錄</span>
+          <span class="panel-collapse">▾</span>
+        </div>
+        <div class="panel-body">
+          <div class="transcript-area" id="transcriptArea">
+            <div class="seg"><span class="seg-time">14:21:03</span><span class="seg-speaker">王大明</span><span class="seg-text">這次的會議主要討論 Q2 的預算分配問題...</span></div>
+            <div class="seg"><span class="seg-time">14:22:15</span><span class="seg-speaker">李小華</span><span class="seg-text">我覺得行銷這邊的預算可以稍微縮減，把資源集中在產品開發。</span></div>
+            <div class="seg"><span class="seg-time">14:23:02</span><span class="seg-speaker">王大明</span><span class="seg-text">同意，但是供應商那邊的報價還沒出來，可能影響我們的判斷。</span></div>
+            <div class="seg"><span class="seg-time">14:23:45</span><span class="seg-speaker">陳雅婷</span><span class="seg-text">我下午可以先聯絡供應商確認一下，今天內給大家回覆。</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Source Selector (F5a) -->
+      <div class="panel" id="sourcePanel">
+        <div class="panel-header" onclick="togglePanel('sourcePanel')">
+          <span class="panel-title">🎥 鏡頭/畫面來源 (F5a)</span>
+          <span class="panel-collapse">▾</span>
+        </div>
+        <div class="panel-body">
+          <div class="source-list" id="sourceList">
+            <div style="text-align:center;color:var(--text-muted);font-size:12px;padding:16px">
+              啟動系統並加入語音頻道後，成員會自動顯示
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Region Selector (F5b) -->
+      <div class="panel" id="regionPanel">
+        <div class="panel-header" onclick="togglePanel('regionPanel')">
+          <span class="panel-title">✂️ 錄製範圍 (F5b)</span>
+          <span class="panel-collapse">▾</span>
+        </div>
+        <div class="panel-body">
+          <div class="region-list" id="regionList">
+            <div style="text-align:center;color:var(--text-muted);font-size:12px;padding:16px">
+              選取來源後自動顯示錄製範圍設定
+            </div>
+          </div>
+          <div class="region-presets">
+            <span style="font-size:10px;color:var(--text-muted);width:100%;margin-bottom:2px">快速模板：</span>
+            <button class="preset-btn" onclick="applyAllPreset('full')">全畫面</button>
+            <button class="preset-btn" onclick="applyAllPreset('left_half')">左半</button>
+            <button class="preset-btn" onclick="applyAllPreset('right_half')">右半</button>
+            <button class="preset-btn" onclick="applyAllPreset('top_half')">上半</button>
+            <button class="preset-btn" onclick="applyAllPreset('center_75')">中央 75%</button>
+            <button class="preset-btn" onclick="applyAllPreset('content_area')">內容區</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Right Panel (AI) -->
+  <div class="right-panel">
+
+    <div class="ai-header">
+      <span class="ai-icon">🤖</span>
+      <span class="ai-title">AI 助手</span>
+      <div class="session-selector">
+        <select class="session-select" id="sessionSelect">
+          <option>預算討論</option>
+        </select>
+        <button class="new-session-btn" onclick="newSession()" title="新對話">+</button>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;padding:4px 14px;background:var(--bg-800);border-bottom:1px solid var(--border);font-size:11px;">
+      <span style="color:var(--text-muted);">📚 資料來源：</span>
+      <select id="meetingContextSelect" class="session-select" style="flex:1;font-size:11px;" onchange="onMeetingContextChange()">
+        <option value="CURRENT">📍 目前會議</option>
+        <option value="ALL">🌐 全部會議</option>
+      </select>
+      <button class="new-session-btn" onclick="refreshMeetingList()" title="重新整理會議列表" style="font-size:10px;">🔄</button>
+    </div>
+
+    <div class="chat-area" id="chatArea">
+      <div class="chat-bubble">
+        <div class="chat-q">Q：剛剛誰提到預算分配？</div>
+        <div class="chat-a">
+          王大明在 <strong>14:21:03</strong> 首先提出 Q2 預算分配議題，李小華在 <strong>14:22:15</strong> 建議縮減行銷預算，將資源集中在產品開發。
+          <div class="chat-sources">
+            <span class="source-tag">王大明 @ 14:21:03</span>
+            <span class="source-tag">李小華 @ 14:22:15</span>
+          </div>
+        </div>
+        <div class="suggestions">
+          <div class="sugg-label">💡 建議追問</div>
+          <button class="sugg-btn" onclick="fillQ('行銷預算建議縮減多少？')">行銷預算建議縮減多少？</button>
+          <button class="sugg-btn" onclick="fillQ('供應商報價什麼時候出來？')">供應商報價什麼時候出來？</button>
+          <button class="sugg-btn" onclick="fillQ('誰負責聯絡供應商？')">誰負責聯絡供應商？</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="chat-input-area">
+      <textarea class="chat-input" id="chatInput" placeholder="輸入問題..." rows="1"
+        onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat()}"></textarea>
+      <button class="send-btn" onclick="sendChat()">↑</button>
+    </div>
+
+    <div class="summary-area">
+      <div class="summary-title">📋 即時摘要</div>
+      <div class="summary-item">討論 Q2 預算分配，行銷預算縮減提案</div>
+      <div class="summary-item">方案 A（集中產品開發）票數較多</div>
+      <div class="summary-item">待確認：供應商報價（陳雅婷負責）</div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Overlay (close dropdowns) -->
+<div class="overlay" id="overlay" onclick="closeAll()"></div>
+
+<!-- Live Subtitle Panel -->
+<div class="subtitle-panel hidden" id="subtitlePanel">
+  <div class="subtitle-header">
+    <span class="subtitle-title">
+      <span class="subtitle-live-dot"></span>
+      即時字幕 — LIVE SUBTITLE
+    </span>
+    <button class="subtitle-toggle-btn" onclick="toggleSubtitle()" title="關閉字幕">✕</button>
+  </div>
+  <div class="subtitle-scroll" id="subtitleScroll">
+    <div class="sub-line" style="justify-content:center;padding:20px">
+      <span class="sub-text" style="color:rgba(255,255,255,0.3);font-size:13px">等待語音輸入...</span>
+    </div>
+  </div>
+</div>
+
+<!-- Live Preview Container -->
+<div class="preview-container" id="previewContainer"></div>
+
+<!-- File Browser -->
+<div class="file-browser hidden" id="fileBrowser">
+  <div class="file-browser-box">
+    <div class="fb-header">
+      <span class="fb-title">📁 檔案管理</span>
+      <button class="preview-close" onclick="toggleFileBrowser()">✕</button>
+    </div>
+    <div class="fb-tabs">
+      <button class="fb-tab active" onclick="switchFileTab('video', this)">🎥 錄影</button>
+      <button class="fb-tab" onclick="switchFileTab('audio', this)">🎙 錄音</button>
+      <button class="fb-tab" onclick="switchFileTab('transcript', this)">📝 逐字稿</button>
+    </div>
+    <div class="fb-list" id="fbList">
+      <div class="fb-empty">載入中...</div>
+    </div>
+  </div>
+</div>
+
+<!-- Toast Area -->
+<div class="toast-area" id="toastArea"></div>
+
+<script>
+// ── System State ───────────────────────────────
+let systemRunning = true;
+let recording = false;
+let paused = false;
+let timerInterval = null;
+let seconds = 0;
+let pendingMode = null;
+let currentMode = 'standalone';
+
+// ── WebSocket ──────────────────────────────────
+let ws = null;
+let wsReconnectTimer = null;
+const speakerColorMap = {};
+let speakerColorIndex = 0;
+
+function connectWebSocket() {
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const wsUrl = `${protocol}//${location.host}/ws/transcript`;
+
+  try {
+    ws = new WebSocket(wsUrl);
+  } catch (e) {
+    console.warn('WebSocket connection failed:', e);
+    scheduleReconnect();
+    return;
+  }
+
+  ws.onopen = () => {
+    console.log('WebSocket connected');
+    document.getElementById('wsDot').classList.add('connected');
+    document.getElementById('wsLabel').textContent = '已連線';
+    if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
+  };
+
+  ws.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      handleWSMessage(data);
+    } catch (e) {
+      console.warn('WS parse error:', e);
+    }
+  };
+
+  ws.onclose = () => {
+    document.getElementById('wsDot').classList.remove('connected');
+    document.getElementById('wsLabel').textContent = '離線';
+    scheduleReconnect();
+  };
+
+  ws.onerror = () => {
+    document.getElementById('wsDot').classList.remove('connected');
+    document.getElementById('wsLabel').textContent = '錯誤';
+  };
+}
+
+function scheduleReconnect() {
+  if (wsReconnectTimer) return;
+  wsReconnectTimer = setTimeout(() => {
+    wsReconnectTimer = null;
+    connectWebSocket();
+  }, 3000);
+}
+
+function handleWSMessage(data) {
+  switch (data.type) {
+    case 'transcript':
+      addSubtitleLine(data.segment);
+      addTranscriptSegment(data.segment);
+      break;
+    case 'transcript_correction':
+      updateSubtitleLine(data.segment_id, data.text);
+      updateTranscriptSegment(data.segment_id, data.text);
+      break;
+    case 'meeting_start':
+      onMeetingStart(data);
+      break;
+    case 'meeting_stop':
+      onMeetingStop(data);
+      break;
+    case 'record_control':
+      handleRecordControl(data);
+      break;
+    case 'sources_update':
+      refreshSources();
+      break;
+  }
+}
+
+// ── Live Subtitle ──────────────────────────────
+let subtitleVisible = false;
+
+function toggleSubtitle() {
+  subtitleVisible = !subtitleVisible;
+  const panel = document.getElementById('subtitlePanel');
+  const btn = document.getElementById('subtitleBtn');
+  if (subtitleVisible) {
+    panel.classList.remove('hidden');
+    btn.classList.add('active');
+  } else {
+    panel.classList.add('hidden');
+    btn.classList.remove('active');
+  }
+}
+
+function getSpeakerColor(name) {
+  if (!speakerColorMap[name]) {
+    speakerColorMap[name] = speakerColorIndex % 8;
+    speakerColorIndex++;
+  }
+  return speakerColorMap[name];
+}
+
+function formatTimestamp(sec) {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function addSubtitleLine(segment) {
+  const scroll = document.getElementById('subtitleScroll');
+
+  // 移除等待提示
+  const placeholder = scroll.querySelector('.sub-line[style]');
+  if (placeholder) placeholder.remove();
+
+  const colorIdx = getSpeakerColor(segment.speaker_name);
+  const line = document.createElement('div');
+  line.className = 'sub-line';
+  line.dataset.id = segment.id;
+  line.innerHTML = `
+    <span class="sub-time">${formatTimestamp(segment.timestamp)}</span>
+    <span class="sub-speaker s${colorIdx}">${segment.speaker_name}</span>
+    <span class="sub-text">${segment.text}</span>
+  `;
+  scroll.appendChild(line);
+
+  // 保持最多 50 行
+  while (scroll.children.length > 50) {
+    scroll.removeChild(scroll.firstChild);
+  }
+
+  // 自動捲到底
+  scroll.scrollTop = scroll.scrollHeight;
+
+  // 如果字幕面板未開啟且正在錄製，自動開啟
+  if (!subtitleVisible && recording) {
+    toggleSubtitle();
+  }
+}
+
+function addTranscriptSegment(segment) {
+  const area = document.getElementById('transcriptArea');
+  const now = new Date();
+  const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+
+  const seg = document.createElement('div');
+  seg.className = 'seg';
+  seg.dataset.id = segment.id;
+  seg.innerHTML = `
+    <span class="seg-time">${timeStr}</span>
+    <span class="seg-speaker">${segment.speaker_name}</span>
+    <span class="seg-text">${segment.text}</span>
+  `;
+  area.appendChild(seg);
+  area.scrollTop = area.scrollHeight;
+}
+
+function updateSubtitleLine(id, newText) {
+  const line = document.querySelector(`.sub-line[data-id="${id}"]`);
+  if (line) {
+    const textSpan = line.querySelector('.sub-text');
+    if (textSpan) {
+      textSpan.textContent = newText + ' ✨';
+      textSpan.style.color = 'var(--accent)';
+      setTimeout(() => textSpan.style.color = '', 1500);
+    }
+  }
+}
+
+function updateTranscriptSegment(id, newText) {
+  const segs = document.querySelectorAll(`.seg[data-id="${id}"]`);
+  segs.forEach(seg => {
+    const textSpan = seg.querySelector('.seg-text');
+    if (textSpan) {
+      textSpan.textContent = newText + ' ✨';
+      textSpan.style.color = 'var(--accent)';
+      setTimeout(() => textSpan.style.color = '', 1500);
+    }
+  });
+}
+
+function onMeetingStart(data) {
+  currentMeetingId = data.meeting_id;
+  // 自動更新 UI 狀態
+  if (!recording) {
+    systemRunning = true;
+    recording = true;
+    paused = false;
+    seconds = 0;
+
+    document.getElementById('sysIndicator').classList.add('running');
+    document.getElementById('sysStatusText').textContent = '系統執行中';
+    document.getElementById('sysBtn').textContent = '■ 停止系統';
+    document.getElementById('sysBtn').className = 'sys-btn stop';
+
+    document.getElementById('recDot').classList.add('active');
+    document.getElementById('recBtn').style.display = 'none';
+    document.getElementById('pauseBtn').style.display = 'flex';
+    document.getElementById('stopBtn').style.display = 'flex';
+    document.getElementById('recStatusText').textContent = '錄製中';
+
+    timerInterval = setInterval(() => {
+      if (!paused) {
+        seconds++;
+        const h = String(Math.floor(seconds/3600)).padStart(2,'0');
+        const m = String(Math.floor((seconds%3600)/60)).padStart(2,'0');
+        const s = String(seconds%60).padStart(2,'0');
+        document.getElementById('recTimer').textContent = `${h}:${m}:${s}`;
+      }
+    }, 1000);
+  }
+
+  toast(`🔴 錄製開始 — ${data.channel_name || '語音頻道'}`, 'success');
+
+  // 清除範例資料
+  document.getElementById('transcriptArea').innerHTML = '';
+  document.getElementById('chatArea').innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">錄製已開始，可以開始提問 🎙</div>';
+  chatHistory = [];
+
+  // 清空字幕
+  document.getElementById('subtitleScroll').innerHTML =
+    '<div class="sub-line" style="justify-content:center;padding:12px"><span class="sub-text" style="color:rgba(255,255,255,0.3);font-size:13px">🎙 錄製中，等待語音...</span></div>';
+}
+
+function onMeetingStop(data) {
+  if (recording) {
+    stopRecord();
+  }
+  const dur = data.duration_sec || 0;
+  const m = Math.floor(dur / 60);
+  const s = Math.floor(dur % 60);
+  toast(`⏹ 錄製完成！時長: ${m}:${String(s).padStart(2,'0')}`);
+
+  // 顯示逐字稿 + 摘要
+  if (data.transcript_file) {
+    toast(`📝 逐字稿已儲存：${data.transcript_file}`, 'success');
+  }
+  if (data.summary) {
+    showSummaryPopup(data.summary);
+  }
+  
+  // 停止後如果還要問問題，可以保留 meetingId，但如果想要新的會議要清除，暫且保留。
+}
+
+// ── System Toggle ──────────────────────────────
+function toggleSystem() {
+  systemRunning = !systemRunning;
+  const ind = document.getElementById('sysIndicator');
+  const txt = document.getElementById('sysStatusText');
+  const btn = document.getElementById('sysBtn');
+  if (systemRunning) {
+    ind.classList.add('running');
+    txt.textContent = '系統執行中';
+    btn.textContent = '■ 停止系統';
+    btn.className = 'sys-btn stop';
+    toast('✅ MeetingOS 後端已啟動', 'success');
+  } else {
+    ind.classList.remove('running');
+    txt.textContent = '系統已停止';
+    btn.textContent = '▶ 啟動系統';
+    btn.className = 'sys-btn start';
+    if (recording) stopRecord();
+    toast('⛔ MeetingOS 後端已停止');
+  }
+}
+
+// ── Mode Selector ──────────────────────────────
+function toggleMode() {
+  const sel = document.getElementById('modeSelector');
+  const ov = document.getElementById('overlay');
+  if (sel.classList.contains('open')) {
+    closeMode();
+  } else {
+    closeAll();
+    sel.classList.add('open');
+    ov.classList.add('visible');
+  }
+}
+
+function closeMode() {
+  document.getElementById('modeSelector').classList.remove('open');
+  document.getElementById('overlay').classList.remove('visible');
+}
+
+function selectMode(mode, name, desc, el) {
+  pendingMode = { mode, name };
+  document.querySelectorAll('.mode-option').forEach(o => o.classList.remove('active'));
+  el.classList.add('active');
+}
+
+function confirmMode() {
+  if (!pendingMode) { closeMode(); return; }
+  currentMode = pendingMode.mode;
+  document.getElementById('modeLabel').textContent = pendingMode.name;
+  closeMode();
+  toast(`🔄 已切換至 ${pendingMode.name} 模式，後端重新啟動中...`, 'success');
+  pendingMode = null;
+}
+
+// ── Integration Panels ─────────────────────────
+function toggleIntPanel(id) {
+  const chip = document.getElementById(id + 'Chip');
+  const ov = document.getElementById('overlay');
+  const isOpen = chip.classList.contains('open');
+  closeAll();
+  if (!isOpen) {
+    chip.classList.add('open');
+    ov.classList.add('visible');
+  }
+}
+
+function closeIntPanel(id) {
+  document.getElementById(id + 'Chip').classList.remove('open');
+  document.getElementById('overlay').classList.remove('visible');
+}
+
+function connectIntegration(id) {
+  closeAll();
+  if (id === 'classroom') {
+    document.getElementById('classroomDot').style.background = 'var(--success)';
+    document.getElementById('classroomStatus').textContent = 'ON';
+    document.getElementById('classroomStatus').style.color = 'var(--success)';
+    toast('✅ Google Classroom 已授權', 'success');
+  }
+}
+
+function disconnectIntegration(id) {
+  closeAll();
+  if (id === 'line') {
+    document.getElementById('lineDot').classList.remove('on');
+    document.getElementById('lineStatus').textContent = 'OFF';
+    document.getElementById('lineStatus').style.color = '';
+    toast('LINE Bot 已中斷連線');
+  }
+}
+
+// ── 動態來源載入 ────────────────────────
+let selectedSources = new Set();  // 追蹤勾選的來源 ID
+let cachedSources = [];            // 快取完整來源列表
+
+async function refreshSources() {
+  try {
+    const r = await fetch('/api/sources');
+    const d = await r.json();
+
+    // 合併成員 + 螢幕 + 視窗
+    cachedSources = [
+      ...d.members.map(m => ({ ...m, defaultChecked: true })),
+      ...d.screens.map(s => ({ ...s, defaultChecked: false })),
+      ...(d.windows || []).map(w => ({ ...w, defaultChecked: false })),
+    ];
+
+    // 首次載入：預設勾選 webcam 成員
+    if (selectedSources.size === 0) {
+      cachedSources.forEach(s => {
+        if (s.defaultChecked) selectedSources.add(s.id);
+      });
+    }
+
+    // 新成員自動勾選
+    d.members.forEach(m => {
+      if (!cachedSources.some(c => c.id === m.id && !c.defaultChecked)) {
+        selectedSources.add(m.id);
+      }
+    });
+
+    renderSources(d.channel_name);
+  } catch (e) {}
+}
+
+function renderSources(channelName) {
+  const list = document.getElementById('sourceList');
+  const regionList = document.getElementById('regionList');
+
+  if (cachedSources.length === 0) {
+    list.innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:16px">尚未連線到會議<br><span style="font-size:11px">請按左上角「本機錄音」開始</span></div>';
+    regionList.innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:16px">選取來源後自動顯示</div>';
+    return;
+  }
+
+  // 渲染來源清單
+  list.innerHTML = cachedSources.map(s => {
+    const checked = selectedSources.has(s.id);
+    const icon = s.type === 'webcam' ? '👤' : s.type === 'window' ? '🪟' : '🖥';
+    const label = s.name;
+    const res = (s.type !== 'webcam' && s.width) ? ' (' + s.width + '×' + s.height + ')' : '';
+    const extra = s.is_primary ? ' ⭐' : (s.process ? ' <span style="color:var(--text-muted);font-size:10px">' + s.process + '</span>' : '');
+    return '<div class="source-row' + (checked ? ' active' : '') + '">' +
+      '<input type="checkbox" class="source-checkbox"' + (checked ? ' checked' : '') +
+      ' onchange="onSourceToggle(this, \'' + s.id + '\')" data-source-id="' + s.id + '">' +
+      '<span class="source-icon">' + icon + '</span>' +
+      '<span class="source-name">' + label + res + extra + '</span>' +
+      '<div class="source-actions">' +
+      '<button class="src-btn">縮圖</button>' +
+      '<button class="src-btn" onclick="showRegionToast(\'' + s.name.replace(/'/g, "\\'") + '\')">框選</button>' +
+      '</div></div>';
+  }).join('');
+
+  if (channelName) {
+    list.insertAdjacentHTML('beforeend', '<div style="text-align:center;font-size:10px;color:var(--text-muted);padding:4px">📡 ' + channelName + '</div>');
+  }
+
+  // 渲染錄製範圍（只勾選的來源）
+  const checked = cachedSources.filter(s => selectedSources.has(s.id));
+  if (checked.length > 0) {
+    regionList.innerHTML = checked.map(s =>
+      '<div class="region-row">' +
+      '<span class="region-name">' + s.name + '</span>' +
+      '<select class="region-select">' +
+      '<option value="full">全畫面</option><option value="left_half">左半</option><option value="right_half">右半</option><option value="center_75">中央 75%</option>' +
+      '</select>' +
+      '<button class="region-custom-btn" onclick="toast(\'🖱 拖曳框選模式已開啟（' + s.name + '）\')">自訂</button>' +
+      '</div>'
+    ).join('');
+  } else {
+    regionList.innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:16px">請勾選要錄製的來源</div>';
+  }
+}
+
+function onSourceToggle(cb, sourceId) {
+  const row = cb.closest('.source-row');
+  if (cb.checked) {
+    selectedSources.add(sourceId);
+    row.classList.add('active');
+  } else {
+    selectedSources.delete(sourceId);
+    row.classList.remove('active');
+  }
+  // 只更新錄製範圍，不重新 fetch
+  renderSources(null);
+}
+
+// 系統啟動時載入來源
+setTimeout(refreshSources, 2000);
+
+// ── Recording ──────────────────────────────────
+function toggleRecord() {
+  if (!systemRunning) { toast('❌ 請先啟動系統', 'error'); return; }
+  refreshSources(); // 錄音前刷新來源
+
+  // 清除範例資料，進入工作模式
+  document.getElementById('transcriptArea').innerHTML = '';
+  document.getElementById('chatArea').innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">錄製已開始，可以開始提問 🎙</div>';
+  const summaryEl = document.querySelector('.summary-area');
+  if (summaryEl) summaryEl.innerHTML = '<div class="summary-title">📋 即時摘要</div><div style="color:var(--text-muted);font-size:12px;padding:8px">錄製完成後自動生成...</div>';
+  chatHistory = [];
+
+  recording = true; paused = false; seconds = 0;
+  document.getElementById('recDot').classList.add('active');
+  document.getElementById('recBtn').style.display = 'none';
+  document.getElementById('pauseBtn').style.display = 'flex';
+  document.getElementById('stopBtn').style.display = 'flex';
+  document.getElementById('recStatusText').textContent = '錄製中';
+  timerInterval = setInterval(() => {
+    if (!paused) {
+      seconds++;
+      const h = String(Math.floor(seconds/3600)).padStart(2,'0');
+      const m = String(Math.floor((seconds%3600)/60)).padStart(2,'0');
+      const s = String(seconds%60).padStart(2,'0');
+      document.getElementById('recTimer').textContent = `${h}:${m}:${s}`;
+    }
+  }, 1000);
+  toast('⏺ 錄製已開始', 'success');
+}
+
+// ── 本機錄音裝置選擇 ─────────────────────
+let audioDevices = [];
+async function startLocalRec() {
+  // 確保系統已啟動
+  if (!systemRunning) {
+    systemRunning = true;
+    document.getElementById('sysIndicator').classList.add('running');
+    document.getElementById('sysStatusText').textContent = '系統執行中';
+  }
+
+  try {
+    const r = await fetch('/api/local-recording/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const d = await r.json();
+    if (!d.ok) {
+      toast('❌ ' + (d.error || '錄製失敗'), 'error');
+      return;
+    }
+    currentMeetingId = d.meeting_id;
+  } catch (e) {
+    toast('❌ 錄製失敗：' + e.message, 'error');
+    return;
+  }
+
+  toggleRecord();
+  document.getElementById('recStatusText').textContent = '錄製中 (本機)';
+}
+
+function togglePause() {
+  paused = !paused;
+  const btn = document.getElementById('pauseBtn');
+  const dot = document.getElementById('recDot');
+  if (paused) {
+    btn.textContent = '▶ 繼續';
+    dot.style.animation = 'none';
+    document.getElementById('recStatusText').textContent = '已暫停';
+    toast('⏸ 錄製已暫停');
+  } else {
+    btn.textContent = '⏸ 暫停';
+    dot.style.animation = '';
+    document.getElementById('recStatusText').textContent = '錄製中';
+    toast('▶ 錄製已繼續', 'success');
+  }
+}
+
+function stopRecord() {
+  recording = false; paused = false;
+  clearInterval(timerInterval);
+  document.getElementById('recDot').classList.remove('active');
+  document.getElementById('recBtn').style.display = 'flex';
+  document.getElementById('pauseBtn').style.display = 'none';
+  document.getElementById('stopBtn').style.display = 'none';
+  document.getElementById('recStatusText').textContent = '尚未錄製';
+  toast('⏹ 錄製已停止，正在生成摘要與匯出...');
+
+  // 停止本機錄音
+  fetch('/api/local-recording/stop', { method: 'POST' }).catch(() => {});
+
+  // 自動匯出
+  if (currentMeetingId) {
+    autoExportMeeting(currentMeetingId);
+  }
+}
+
+async function autoExportMeeting(meetingId) {
+  try {
+    const r = await fetch('/api/meetings/' + meetingId + '/export', { method: 'POST' });
+    const d = await r.json();
+    if (r.ok) {
+      toast('📄 已匯出 ' + d.segment_count + ' 段逐字稿', 'success');
+
+      // 顯示摘要到摘要區
+      const summaryEl = document.querySelector('.summary-area');
+      if (summaryEl && d.summary) {
+        summaryEl.innerHTML = '<div class="summary-title">📋 會議摘要（自動生成）</div>' +
+          d.summary.split('\n').map(l => '<div class="summary-item">' + l + '</div>').join('');
+      }
+
+      // 顯示下載連結
+      const area = document.getElementById('chatArea');
+      const dlBubble = document.createElement('div');
+      dlBubble.className = 'chat-bubble';
+      dlBubble.innerHTML = '<div class="chat-a" style="background:var(--bg-500)">' +
+        '<strong>📦 會議匯出完成</strong><br>' +
+        '<div style="margin-top:8px;display:flex;gap:8px">' +
+        '<a href="/api/meetings/' + meetingId + '/download/' + d.txt_name + '" target="_blank" style="color:var(--accent);text-decoration:none;padding:4px 10px;border:1px solid var(--accent);border-radius:6px;font-size:11px">📝 下載逐字稿</a>' +
+        '<a href="/api/meetings/' + meetingId + '/download/' + d.json_name + '" target="_blank" style="color:var(--accent2);text-decoration:none;padding:4px 10px;border:1px solid var(--accent2);border-radius:6px;font-size:11px">📊 下載 JSON</a>' +
+        '</div></div>';
+      area.appendChild(dlBubble);
+      area.scrollTop = area.scrollHeight;
+    } else {
+      toast('⚠️ 匯出失敗：' + (d.detail || ''), 'error');
+    }
+  } catch (e) {
+    toast('⚠️ 匯出錯誤：' + e.message, 'error');
+  }
+}
+
+// ── 歷史會議回放 ─────────────────────
+async function loadMeetingHistory(meetingId) {
+  try {
+    // 取得會議資訊
+    const mr = await fetch('/api/meetings/' + meetingId);
+    const meeting = await mr.json();
+
+    // 取得逐字稿
+    const tr = await fetch('/api/meetings/' + meetingId + '/transcript');
+    const td = await tr.json();
+
+    if (!td.segments || td.segments.length === 0) {
+      toast('⚠️ 這場會議沒有轉錄內容', 'error');
+      return;
+    }
+
+    // 載入轉錄到左側面板
+    const area = document.getElementById('transcriptArea');
+    area.innerHTML = '<div style="text-align:center;color:var(--accent);font-size:11px;padding:8px;border-bottom:1px solid var(--border)">📂 回放：' +
+      (meeting.title || meeting.channel_name || '未命名會議') + '</div>';
+
+    td.segments.forEach(seg => {
+      const time = seg.time_display || new Date(seg.timestamp * 1000).toISOString().substr(11, 8);
+      const div = document.createElement('div');
+      div.className = 'seg';
+      div.innerHTML = '<span class="seg-time">' + time + '</span>' +
+        '<span class="seg-speaker">' + seg.speaker_name + '</span>' +
+        '<span class="seg-text">' + seg.text + '</span>';
+      area.appendChild(div);
+    });
+
+    // 設定 AI 助手 context 為此會議
+    currentMeetingId = meetingId;
+    const sel = document.getElementById('meetingContextSelect');
+    if (sel) {
+      // 確認選項存在
+      let found = false;
+      for (const opt of sel.options) { if (opt.value === meetingId) { found = true; break; } }
+      if (!found) {
+        const opt = document.createElement('option');
+        opt.value = meetingId;
+        opt.textContent = meeting.title || meeting.channel_name || '回放會議';
+        sel.appendChild(opt);
+      }
+      sel.value = meetingId;
+    }
+
+    // 清空 chat 並提示
+    chatHistory = [];
+    const chatArea = document.getElementById('chatArea');
+    chatArea.innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">已載入歷史會議（' + td.segments.length + ' 段），可以開始提問 💬</div>';
+
+    toast('📂 已載入歷史會議：' + (meeting.title || '未命名') + '（' + td.segments.length + ' 段）', 'success');
+
+  } catch (e) {
+    toast('❌ 載入失敗：' + e.message, 'error');
+  }
+}
+
+// ── 歷史會議列表面板 ─────────────────
+async function toggleMeetingHistory() {
+  const existing = document.getElementById('historyPanel');
+  if (existing) { existing.remove(); return; }
+
+  const panel = document.createElement('div');
+  panel.id = 'historyPanel';
+  panel.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--bg-700);border:1px solid var(--border);border-radius:16px;padding:20px 24px;width:400px;max-height:70vh;overflow-y:auto;z-index:9999;box-shadow:0 20px 60px rgba(0,0,0,0.5)';
+
+  panel.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0;font-size:15px;color:var(--text-primary)">📂 歷史會議</h3><button onclick="document.getElementById(\'historyPanel\').remove()" style="background:none;border:none;color:var(--text-muted);font-size:18px;cursor:pointer">✕</button></div><div id="historyList" style="color:var(--text-muted);font-size:12px">載入中...</div>';
+  document.body.appendChild(panel);
+
+  try {
+    const r = await fetch('/api/meetings');
+    const d = await r.json();
+    const list = document.getElementById('historyList');
+
+    if (!d.meetings || d.meetings.length === 0) {
+      list.innerHTML = '<div style="padding:20px;text-align:center">目前沒有歷史會議</div>';
+      return;
+    }
+
+    list.innerHTML = d.meetings.map(m => {
+      const title = m.title || m.channel_name || '未命名會議';
+      const date = m.started_at ? new Date(m.started_at).toLocaleString('zh-TW') : '未知時間';
+      const segs = m.segment_count || 0;
+      return '<div onclick="loadMeetingHistory(\'' + m.id + '\');document.getElementById(\'historyPanel\').remove()" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-bottom:6px;cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor=\'var(--accent)\';this.style.background=\'var(--bg-600)\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.background=\'\'">' +
+        '<div style="font-size:13px;color:var(--text-primary);font-weight:500">' + title + '</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">' + date + ' · ' + segs + ' 段逐字稿</div>' +
+        '</div>';
+    }).join('');
+  } catch (e) {
+    document.getElementById('historyList').innerHTML = '<div style="color:var(--danger)">載入失敗：' + e.message + '</div>';
+  }
+}
+
+// ── Chat (RAG) ─────────────────────────────────
+let chatHistory = [];
+let currentMeetingId = null;
+
+function fillQ(q) {
+  document.getElementById('chatInput').value = q;
+  document.getElementById('chatInput').focus();
+}
+
+function getActiveMeetingIds() {
+  const sel = document.getElementById('meetingContextSelect');
+  if (sel.value === 'CURRENT') return currentMeetingId ? [currentMeetingId] : null;
+  if (sel.value === 'ALL') return ['ALL'];
+  return [sel.value];
+}
+
+async function sendChat() {
+  const input = document.getElementById('chatInput');
+  const q = input.value.trim();
+  if (!q) return;
+  const meetingIds = getActiveMeetingIds();
+  const area = document.getElementById('chatArea');
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-bubble';
+  bubble.innerHTML = '<div class="chat-q">Q\uff1a' + q + '</div><div class="chat-a" style="color:var(--text-muted);font-style:italic">\u231b Hybrid RAG \u641c\u5c0b\u4e2d...</div>';
+  area.appendChild(bubble);
+  area.scrollTop = area.scrollHeight;
+  input.value = '';
+  chatHistory.push({ role: 'user', content: q });
+
+  const answerEl = bubble.querySelector('.chat-a');
+
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ meeting_ids: meetingIds, messages: chatHistory, use_rag: true, stream: true })
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      answerEl.textContent = '\u274c ' + (err.detail || 'API \u5931\u6557');
+      answerEl.style.color = 'var(--danger)';
+      return;
+    }
+
+    // SSE Streaming
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let fullReply = '';
+    let sourcesHtml = '';
+    let ragBadge = '';
+    let buffer = '';
+    answerEl.innerHTML = '<span class="stream-cursor">\u258b</span>';
+    answerEl.style = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const jsonStr = line.slice(6).trim();
+        if (!jsonStr) continue;
+
+        try {
+          const evt = JSON.parse(jsonStr);
+
+          if (evt.type === 'sources') {
+            if (evt.sources && evt.sources.length > 0) {
+              sourcesHtml = '<div class="chat-sources">' + evt.sources.map(s => {
+                const methodBadge = s.method && s.method.includes('+') ? ' \ud83d\udd00' : '';
+                return '<span class="source-tag">' + s.speaker + ' @ ' + s.time + ' (' + (s.score*100).toFixed(0) + '%)' + methodBadge + '</span>';
+              }).join('') + '</div>';
+            }
+            ragBadge = evt.rag_used
+              ? '<span class="source-tag" style="background:var(--accent-glow);color:var(--accent);">Hybrid RAG \u2713</span>'
+              : '<span class="source-tag">\u5168\u6587</span>';
+          }
+
+          else if (evt.type === 'chunk') {
+            fullReply += evt.content;
+            answerEl.innerHTML = fullReply.replace(/\n/g, '<br>') + '<span class="stream-cursor">\u258b</span>';
+            area.scrollTop = area.scrollHeight;
+          }
+
+          else if (evt.type === 'done') {
+            chatHistory.push({ role: 'assistant', content: fullReply });
+            answerEl.innerHTML = fullReply.replace(/\n/g, '<br>') + '<div class="chat-sources">' + ragBadge + '</div>' + sourcesHtml;
+          }
+
+          else if (evt.type === 'error') {
+            answerEl.textContent = '\u274c ' + evt.message;
+            answerEl.style.color = 'var(--danger)';
+          }
+        } catch (e) {}
+      }
+    }
+    // 確保 done 有送到
+    if (fullReply && !answerEl.querySelector('.chat-sources')) {
+      chatHistory.push({ role: 'assistant', content: fullReply });
+      answerEl.innerHTML = fullReply.replace(/\n/g, '<br>') + '<div class="chat-sources">' + ragBadge + '</div>' + sourcesHtml;
+    }
+  } catch (err) {
+    answerEl.textContent = '\u274c ' + err.message;
+    answerEl.style.color = 'var(--danger)';
+  }
+  area.scrollTop = area.scrollHeight;
+}
+
+async function refreshMeetingList() {
+  const sel = document.getElementById('meetingContextSelect');
+  const cur = sel.value;
+  try {
+    const r = await fetch('/api/chat/meetings');
+    const d = await r.json();
+    sel.innerHTML = '<option value="CURRENT">\ud83d\udccd \u76ee\u524d\u6703\u8b70</option><option value="ALL">\ud83c\udf10 \u5168\u90e8\u6703\u8b70</option>';
+    if (d.meetings && d.meetings.length) {
+      const sep = document.createElement('option'); sep.disabled = true; sep.textContent = '\u2500\u2500 \u6b77\u53f2 \u2500\u2500'; sel.appendChild(sep);
+      d.meetings.forEach(m => {
+        const o = document.createElement('option'); o.value = m.id;
+        o.textContent = (m.title||m.channel_name||'\u672a\u547d\u540d') + ' (' + (m.segment_count||0) + '\u6bb5)';
+        sel.appendChild(o);
+      });
+    }
+    if ([...sel.options].find(o => o.value === cur)) sel.value = cur;
+  } catch(e) {}
+}
+
+function onMeetingContextChange() {
+  const sel = document.getElementById('meetingContextSelect');
+  toast('\ud83d\udcda \u8cc7\u6599\u4f86\u6e90\uff1a' + sel.options[sel.selectedIndex].textContent);
+}
+
+setTimeout(refreshMeetingList, 2000);
+
+function newSession() {
+  chatHistory = [];
+  const name = prompt('\u65b0\u5c0d\u8a71\u540d\u7a31\uff08\u7559\u7a7a\u81ea\u52d5\u547d\u540d\uff09\uff1a');
+  if (name === null) return;
+  const label = name || '\u65b0\u5c0d\u8a71 ' + (document.getElementById('sessionSelect').length + 1);
+  const opt = document.createElement('option');
+  opt.textContent = label; opt.selected = true;
+  document.getElementById('sessionSelect').appendChild(opt);
+  document.getElementById('chatArea').innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">\u65b0\u5c0d\u8a71\u5df2\u5efa\u7acb<br/>\u53ef\u4ee5\u958b\u59cb\u63d0\u554f\u4e86</div>';
+  toast('\ud83c\udd95 ' + label, 'success');
+}
+
+// ── Panel Collapse ──────────────────────────────
+function togglePanel(id) {
+  document.getElementById(id).classList.toggle('collapsed');
+}
+
+// ── Region Presets ──────────────────────────────
+function applyAllPreset(preset) {
+  document.querySelectorAll('.region-select').forEach(s => {
+    if ([...s.options].find(o => o.value === preset)) s.value = preset;
+  });
+  toast(`✂️ 所有來源已套用「${preset}」模板`);
+}
+
+function applyPreset(source, preset) {
+  toast(`✂️ ${source} 已套用「${preset}」`);
+}
+
+function showRegionToast(name) {
+  toast(`🖱 請在預覽畫面上拖曳框選「${name}」的錄製範圍`);
+}
+
+// ── Toast ───────────────────────────────────────
+function toast(msg, type = '') {
+  const area = document.getElementById('toastArea');
+  const el = document.createElement('div');
+  el.className = 'toast' + (type ? ' ' + type : '');
+  el.textContent = msg;
+  area.appendChild(el);
+  setTimeout(() => el.remove(), 3000);
+}
+
+// ── Close All ───────────────────────────────────
+function closeAll() {
+  document.querySelectorAll('.mode-selector, .integration-chip').forEach(el => el.classList.remove('open'));
+  document.getElementById('overlay').classList.remove('visible');
+}
+
+// Close on Escape
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
+
+// ── Theme Toggle ────────────────────────────────
+function toggleTheme() {
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  applyTheme(isLight ? 'dark' : 'light');
+}
+
+function applyTheme(theme) {
+  const root = document.documentElement;
+  const thumb = document.getElementById('themeThumb');
+  const checkbox = document.getElementById('themeCheckbox');
+
+  if (theme === 'light') {
+    root.setAttribute('data-theme', 'light');
+    thumb.textContent = '☀️';
+    checkbox.checked = true;
+    localStorage.setItem('meetingos-theme', 'light');
+    toast('☀️ 已切換至淺色主題');
+  } else {
+    root.removeAttribute('data-theme');
+    thumb.textContent = '🌙';
+    checkbox.checked = false;
+    localStorage.setItem('meetingos-theme', 'dark');
+    toast('🌙 已切換至深色主題');
+  }
+}
+
+// 快捷鍵 Ctrl+Shift+T = 主題切換, Ctrl+Shift+S = 字幕切換
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.shiftKey && e.key === 'T') {
+    e.preventDefault();
+    toggleTheme();
+  }
+  if (e.ctrlKey && e.shiftKey && e.key === 'S') {
+    e.preventDefault();
+    toggleSubtitle();
+  }
+});
+
+// ── Init ─────────────────────────────────────────
+(function init() {
+  // Theme
+  const saved = localStorage.getItem('meetingos-theme');
+  if (saved) {
+    applyTheme(saved);
+  } else if (window.matchMedia('(prefers-color-scheme: light)').matches) {
+    applyTheme('light');
+  }
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', e => {
+    if (!localStorage.getItem('meetingos-theme')) {
+      applyTheme(e.matches ? 'light' : 'dark');
+    }
+  });
+
+  // WebSocket — 嘗試連接後端
+  connectWebSocket();
+})();
+
+// ── Remote Video Recording ───────────────────
+// 偶用 Discord 指令遠端控制本機鏡頭/螢幕錄影
+const activeRecorders = {};  // key: sourceId, value: { recorder, chunks, stream }
+
+function handleRecordControl(data) {
+  const { action, source_type, source_name } = data;
+  console.log(`[RecordControl] ${action} ${source_type} ${source_name}`);
+
+  switch (action) {
+    case 'start':
+      startVideoRecording(source_type, source_name);
+      break;
+    case 'stop':
+      stopVideoRecording(source_type, source_name);
+      break;
+    case 'list':
+      reportAvailableSources();
+      break;
+  }
+}
+
+async function startVideoRecording(sourceType, sourceName) {
+  const sourceId = `${sourceType}_${sourceName}`;
+
+  if (activeRecorders[sourceId]) {
+    toast(`⚠️ ${sourceName} 已在錄製中`);
+    return;
+  }
+
+  try {
+    let stream;
+    if (sourceType === 'camera') {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 1280, height: 720 },
+        audio: false,
+      });
+    } else if (sourceType === 'screen') {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { width: 1920, height: 1080 },
+        audio: false,
+      });
+      stream.getVideoTracks()[0].onended = () => {
+        stopVideoRecording(sourceType, sourceName);
+      };
+    }
+
+    const chunks = [];
+    const recorder = new MediaRecorder(stream, {
+      mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : 'video/webm',
+    });
+
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type: 'video/webm' });
+      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const defaultName = `${sourceName}_${ts}`;
+
+      stream.getTracks().forEach(t => t.stop());
+      delete activeRecorders[sourceId];
+      updateSourceUI(sourceType, sourceName, false);
+      removePreviewWindow(sourceId);
+
+      // 彈出命名視窗 → 上傳到後端
+      promptFilename(defaultName, 'video', blob);
+    };
+
+    recorder.start(1000);
+    activeRecorders[sourceId] = { recorder, chunks, stream };
+
+    const icon = sourceType === 'camera' ? '📷' : '🖥';
+    toast(`${icon} 開始錄製 ${sourceName}`, 'success');
+    updateSourceUI(sourceType, sourceName, true);
+    sendRecordStatus('recording', sourceType, sourceName);
+
+    // 建立即時預覽小視窗
+    createPreviewWindow(sourceId, sourceName, sourceType, stream);
+
+  } catch (err) {
+    console.error('Recording failed:', err);
+    toast(`❌ 錄製失敗：${err.message}`, 'error');
+    sendRecordStatus('error', sourceType, sourceName, '', err.message);
+  }
+}
+
+// ── Preview Window Management ──────────────────
+
+function createPreviewWindow(sourceId, sourceName, sourceType, stream) {
+  const container = document.getElementById('previewContainer');
+  const icon = sourceType === 'camera' ? '📷' : '🖥';
+
+  const win = document.createElement('div');
+  win.className = 'preview-window';
+  win.id = `preview_${sourceId}`;
+  win.innerHTML = `
+    <div class="preview-titlebar">
+      <span class="preview-title">
+        <span class="preview-rec-dot"></span>
+        ${icon} ${sourceName}
+      </span>
+      <button class="preview-close" onclick="stopVideoRecording('${sourceType}','${sourceName}')" title="停止錄製">✕</button>
+    </div>
+    <video class="preview-video" autoplay muted playsinline></video>
+  `;
+
+  container.appendChild(win);
+
+  // 將 stream 連接到 video 元素
+  const video = win.querySelector('video');
+  video.srcObject = stream;
+
+  // 可拖曳功能
+  makeDraggable(win);
+}
+
+function removePreviewWindow(sourceId) {
+  const win = document.getElementById(`preview_${sourceId}`);
+  if (win) {
+    const video = win.querySelector('video');
+    if (video) video.srcObject = null;
+    win.remove();
+  }
+}
+
+function makeDraggable(el) {
+  const titlebar = el.querySelector('.preview-titlebar');
+  let isDragging = false, startX, startY, origX, origY;
+
+  titlebar.addEventListener('mousedown', (e) => {
+    if (e.target.classList.contains('preview-close')) return;
+    isDragging = true;
+    el.classList.add('dragging');
+
+    // 先把元素從 flex 容器抽出來變成 fixed
+    const rect = el.getBoundingClientRect();
+    el.style.position = 'fixed';
+    el.style.left = rect.left + 'px';
+    el.style.top = rect.top + 'px';
+    el.style.margin = '0';
+
+    startX = e.clientX;
+    startY = e.clientY;
+    origX = rect.left;
+    origY = rect.top;
+    e.preventDefault();
+  });
+
+  document.addEventListener('mousemove', (e) => {
+    if (!isDragging) return;
+    el.style.left = (origX + e.clientX - startX) + 'px';
+    el.style.top = (origY + e.clientY - startY) + 'px';
+  });
+
+  document.addEventListener('mouseup', () => {
+    if (!isDragging) return;
+    isDragging = false;
+    el.classList.remove('dragging');
+  });
+}
+
+function stopVideoRecording(sourceType, sourceName) {
+  const sourceId = `${sourceType}_${sourceName}`;
+  const entry = activeRecorders[sourceId];
+
+  if (!entry) {
+    toast(`⚠️ ${sourceName} 目前沒有在錄製`);
+    return;
+  }
+
+  if (entry.recorder.state === 'recording') {
+    entry.recorder.stop();  // 觸發 onstop → 自動存檔
+  }
+}
+
+function reportAvailableSources() {
+  // 從 UI 中讀取目前的來源清單
+  const sources = [];
+  document.querySelectorAll('.source-row').forEach(row => {
+    const name = row.querySelector('.source-name')?.textContent || '';
+    const icon = row.querySelector('.source-icon')?.textContent || '';
+    const type = (icon === '👤') ? 'camera' : 'screen';
+    const checked = row.querySelector('.source-checkbox')?.checked || false;
+    const sourceId = `${type}_${name}`;
+    sources.push({
+      name, type, enabled: checked,
+      recording: !!activeRecorders[sourceId],
+    });
+  });
+
+  // 回報後端
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({
+      type: 'record_status',
+      action: 'source_list',
+      sources,
+    }));
+  }
+  toast(`📋 已回報 ${sources.length} 個來源`);
+}
+
+function sendRecordStatus(status, sourceType, sourceName, filename = '', error = '') {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({
+      type: 'record_status',
+      status, source_type: sourceType,
+      source_name: sourceName,
+      filename, error,
+    }));
+  }
+}
+
+function updateSourceUI(sourceType, sourceName, isRecording) {
+  // 在來源面板中標註錄製狀態
+  document.querySelectorAll('.source-row').forEach(row => {
+    const name = row.querySelector('.source-name')?.textContent || '';
+    if (name.includes(sourceName)) {
+      if (isRecording) {
+        row.classList.add('recording');
+        if (!row.querySelector('.rec-indicator')) {
+          const badge = document.createElement('span');
+          badge.className = 'rec-indicator';
+          badge.textContent = '🔴 REC';
+          badge.style.cssText = 'color:#ff4444;font-size:11px;font-weight:700;margin-left:8px;animation:blink 1s infinite;';
+          row.querySelector('.source-name').after(badge);
+        }
+      } else {
+        row.classList.remove('recording');
+        const badge = row.querySelector('.rec-indicator');
+        if (badge) badge.remove();
+      }
+    }
+  });
+}
+
+// ── Filename Prompt Modal ───────────────────────
+
+function promptFilename(defaultName, fileType, blob) {
+  const ext = fileType === 'video' ? '.webm' : '.wav';
+  const icon = fileType === 'video' ? '🎥' : '🎙';
+
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal-box">
+      <div class="modal-title">${icon} 儲存${fileType === 'video' ? '錄影' : '錄音'}檔案</div>
+      <input class="modal-input" id="filenameInput" type="text"
+             value="${defaultName}" placeholder="輸入檔案名稱...">
+      <div class="modal-hint">留空則使用時間戳作為檔名（${defaultName}${ext}）</div>
+      <div class="modal-actions">
+        <button class="modal-btn secondary" id="modalSkip">跳過儲存</button>
+        <button class="modal-btn primary" id="modalSave">💾 儲存</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  const input = overlay.querySelector('#filenameInput');
+  input.focus();
+  input.select();
+
+  // Enter = 儲存
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') doSave();
+    if (e.key === 'Escape') doSkip();
+  });
+
+  overlay.querySelector('#modalSave').addEventListener('click', doSave);
+  overlay.querySelector('#modalSkip').addEventListener('click', doSkip);
+
+  function doSave() {
+    const name = input.value.trim() || defaultName;
+    overlay.remove();
+    uploadFile(blob, name, fileType);
+  }
+
+  function doSkip() {
+    overlay.remove();
+    toast(`⏭ 已跳過儲存`);
+  }
+}
+
+async function uploadFile(blob, filename, fileType) {
+  const endpoint = fileType === 'video'
+    ? '/api/files/upload/video'
+    : '/api/files/upload/audio';
+
+  const formData = new FormData();
+  const ext = fileType === 'video' ? '.webm' : '.wav';
+  formData.append('file', blob, filename + ext);
+  formData.append('filename', filename);
+
+  toast(`⬆️ 上傳中：${filename}...`);
+
+  try {
+    const res = await fetch(endpoint, { method: 'POST', body: formData });
+    const data = await res.json();
+
+    if (res.ok) {
+      toast(`✅ 已儲存：${data.filename}`, 'success');
+    } else {
+      toast(`❌ 上傳失敗：${data.detail || '未知錯誤'}`, 'error');
+    }
+  } catch (err) {
+    toast(`❌ 上傳失敗：${err.message}`, 'error');
+  }
+}
+
+// ── File Browser ────────────────────────────────
+
+let fileBrowserOpen = false;
+let currentFileTab = 'video';
+let cachedFiles = { videos: [], audios: [] };
+
+function toggleFileBrowser() {
+  fileBrowserOpen = !fileBrowserOpen;
+  const panel = document.getElementById('fileBrowser');
+  const btn = document.getElementById('filesBtn');
+
+  if (fileBrowserOpen) {
+    panel.classList.remove('hidden');
+    btn.classList.add('active');
+    loadFiles();
+  } else {
+    panel.classList.add('hidden');
+    btn.classList.remove('active');
+  }
+}
+
+function switchFileTab(tab, el) {
+  currentFileTab = tab;
+  document.querySelectorAll('.fb-tab').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+  renderFiles();
+}
+
+async function loadFiles() {
+  const list = document.getElementById('fbList');
+  list.innerHTML = '<div class="fb-empty">載入中...</div>';
+
+  try {
+    const res = await fetch('/api/files/list');
+    cachedFiles = await res.json();
+    renderFiles();
+  } catch (err) {
+    list.innerHTML = `<div class="fb-empty">❌ 載入失敗：${err.message}</div>`;
+  }
+}
+
+function renderFiles() {
+  const list = document.getElementById('fbList');
+  let files;
+  const tabLabels = { video: '錄影', audio: '錄音', transcript: '逐字稿' };
+
+  if (currentFileTab === 'video') files = cachedFiles.videos;
+  else if (currentFileTab === 'audio') files = cachedFiles.audios;
+  else files = cachedFiles.transcripts || [];
+
+  if (!files || files.length === 0) {
+    list.innerHTML = `<div class="fb-empty">目前沒有${tabLabels[currentFileTab]}檔案</div>`;
+    return;
+  }
+
+  list.innerHTML = files.map(f => {
+    const icons = { video: '🎬', audio: '🎵', transcript: '📄' };
+    const icon = icons[f.type] || '📄';
+    const date = new Date(f.modified);
+    const dateStr = `${date.getFullYear()}/${String(date.getMonth()+1).padStart(2,'0')}/${String(date.getDate()).padStart(2,'0')} ${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`;
+
+    const playBtn = (f.type === 'video' || f.type === 'audio')
+      ? `<button class="fb-action-btn" onclick="playInline(this, '${f.url}', '${f.type}')">▶</button>`
+      : `<button class="fb-action-btn" onclick="viewTranscript('${f.url}')">👁</button>`;
+
+    return `
+      <div class="fb-item-wrap">
+        <div class="fb-item">
+          <span class="fb-icon">${icon}</span>
+          <div class="fb-info">
+            <div class="fb-name">${f.name}</div>
+            <div class="fb-meta">${dateStr} · ${f.size_display}</div>
+          </div>
+          <div class="fb-actions">
+            ${playBtn}
+            <button class="fb-action-btn" onclick="downloadFile('${f.url}', '${f.name}')">⬇</button>
+            <button class="fb-action-btn delete" onclick="deleteFile('${f.type}', '${f.name}')">🗑</button>
+          </div>
+        </div>
+        <div class="fb-player-slot"></div>
+      </div>
+    `;
+  }).join('');
+}
+
+// ── Inline Player ──────────────────────────────
+
+function playInline(btn, url, type) {
+  const wrap = btn.closest('.fb-item-wrap');
+  const slot = wrap.querySelector('.fb-player-slot');
+
+  // 如果已經在播放 → 關閉
+  if (slot.children.length > 0) {
+    slot.innerHTML = '';
+    btn.textContent = '▶';
+    return;
+  }
+
+  if (type === 'video') {
+    slot.innerHTML = `<video src="${url}" controls autoplay
+      style="width:100%;border-radius:0 0 8px 8px;background:#000;max-height:240px;"></video>`;
+  } else {
+    slot.innerHTML = `<audio src="${url}" controls autoplay
+      style="width:100%;padding:8px 12px;"></audio>`;
+  }
+  btn.textContent = '⏹';
+}
+
+async function viewTranscript(url) {
+  try {
+    const res = await fetch(url);
+    const text = await res.text();
+    showSummaryPopup(text);
+  } catch (err) {
+    toast(`❌ 讀取失敗：${err.message}`, 'error');
+  }
+}
+
+function showSummaryPopup(content) {
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal-box" style="width:520px;max-height:70vh;display:flex;flex-direction:column;">
+      <div class="modal-title">📋 會議摘要 / 逐字稿</div>
+      <pre style="flex:1;overflow-y:auto;background:var(--bg-800);border-radius:8px;
+        padding:14px;font-size:12px;line-height:1.7;color:var(--text-primary);
+        white-space:pre-wrap;word-break:break-all;font-family:'Inter',monospace;
+        border:1px solid var(--border);margin-bottom:14px;">${content.replace(/</g,'&lt;')}</pre>
+      <div class="modal-actions">
+        <button class="modal-btn secondary" onclick="this.closest('.modal-overlay').remove()">關閉</button>
+        <button class="modal-btn primary" onclick="navigator.clipboard.writeText(this.closest('.modal-overlay').querySelector('pre').textContent);toast('📋 已複製','success')">📋 複製</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+}
+
+function downloadFile(url, name) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function deleteFile(type, name) {
+  if (!confirm(`確定要刪除 ${name} 嗎？`)) return;
+
+  try {
+    const res = await fetch(`/api/files/${type}/${encodeURIComponent(name)}`, { method: 'DELETE' });
+    if (res.ok) {
+      toast(`🗑 已刪除：${name}`, 'success');
+      loadFiles();
+    } else {
+      const data = await res.json();
+      toast(`❌ 刪除失敗：${data.detail}`, 'error');
+    }
+  } catch (err) {
+    toast(`❌ 刪除失敗：${err.message}`, 'error');
+  }
+}
+
+// ── Settings Panel ──────────────────────────────
+
+let settingsOpen = false;
+
+function toggleSettings() {
+  settingsOpen = !settingsOpen;
+  let panel = document.getElementById('settingsPanel');
+
+  if (settingsOpen) {
+    if (!panel) { createSettingsPanel(); panel = document.getElementById('settingsPanel'); }
+    panel.classList.remove('hidden');
+    document.getElementById('settingsBtn').classList.add('active');
+    loadSettings();
+  } else {
+    if (panel) panel.classList.add('hidden');
+    document.getElementById('settingsBtn').classList.remove('active');
+  }
+}
+
+function createSettingsPanel() {
+  const div = document.createElement('div');
+  div.id = 'settingsPanel';
+  div.className = 'file-browser';
+  div.innerHTML = `
+    <div class="file-browser-box" style="width:520px;">
+      <div class="fb-header">
+        <span class="fb-title">⚙️ 系統設定</span>
+        <button class="preview-close" onclick="toggleSettings()">✕</button>
+      </div>
+      <div class="fb-list" style="padding:16px 20px;" id="settingsForm">
+        <div class="fb-empty">載入中...</div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(div);
+}
+
+async function loadSettings() {
+  const form = document.getElementById('settingsForm');
+  try {
+    const res = await fetch('/api/settings');
+    const s = await res.json();
+
+    form.innerHTML = `
+      <div class="s-section">📂 儲存路徑</div>
+      ${sField('recordings_dir', '錄影目錄', s.recordings_dir, 'text')}
+      ${sField('audio_dir', '錄音目錄', s.audio_dir, 'text')}
+      ${sField('transcripts_dir', '逐字稿目錄', s.transcripts_dir, 'text')}
+
+      <div class="s-section">🤖 摘要引擎</div>
+      ${sSelect('llm_provider', '摘要方式', s.llm_provider, [
+        ['extractive', '📊 Extractive (內建/免費)'],
+        ['openai', '🟢 OpenAI API'],
+        ['gemini', '🔵 Google Gemini API'],
+      ])}
+      ${sField('llm_api_key', 'API Key', s.llm_api_key, 'password')}
+      ${sField('llm_model', '模型名稱', s.llm_model, 'text')}
+
+      <div class="s-section">🎙 語音辨識 (Whisper)</div>
+      ${sSelect('whisper_device', '運算裝置', s.whisper_device, [
+        ['cpu', '🖥 CPU (省 VRAM)'],
+        ['cuda', '⚡ GPU (CUDA)'],
+      ])}
+      ${sSelect('whisper_model', '模型大小', s.whisper_model, [
+        ['tiny', 'Tiny (最快)'],
+        ['base', 'Base'],
+        ['small', 'Small (推薦)'],
+        ['medium', 'Medium'],
+        ['large-v3', 'Large-v3 (最準)'],
+      ])}
+      ${sSelect('whisper_compute_type', '精度', s.whisper_compute_type, [
+        ['int8', 'INT8 (CPU 推薦)'],
+        ['float16', 'FP16 (GPU 推薦)'],
+        ['float32', 'FP32 (最精確)'],
+      ])}
+
+      <div class="s-section">✂️ 語意切片</div>
+      ${sRange('silence_threshold_sec', '停頓閾值 (秒)', s.silence_threshold_sec, 0.5, 5.0, 0.1)}
+      ${sRange('max_chunk_duration_sec', '最大段落長度 (秒)', s.max_chunk_duration_sec, 3, 30, 1)}
+
+      <div class="s-section">🎤 本機錄音裝置</div>
+      <div class="s-row">
+        <label class="s-label">麥克風（你的聲音）</label>
+        <select class="modal-input" data-key="mic_device_index" id="settMicDev" style="margin-bottom:0;">
+          <option value="-1">自動選擇</option>
+        </select>
+      </div>
+      <div class="s-row">
+        <label class="s-label">系統音訊（Loopback）</label>
+        <select class="modal-input" data-key="loopback_device_index" id="settLoopbackDev" style="margin-bottom:0;">
+          <option value="-1">自動選擇</option>
+        </select>
+      </div>
+      ${sField('my_speaker_name', '你的名稱', s.my_speaker_name, 'text')}
+      <div style="font-size:11px;color:var(--text-muted);margin:-4px 0 8px 0">ℹ️ Discord /m start 會使用這裡設定的裝置。推薦選 SteelSeries Sonar - Chat 作為系統音訊。</div>
+
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
+        <button class="modal-btn secondary" onclick="toggleSettings()">取消</button>
+        <button class="modal-btn primary" onclick="saveSettings()">💾 儲存設定</button>
+      </div>
+    `;
+
+    // LLM provider 切換時顯示/隱藏 API key
+    const providerSel = form.querySelector('[data-key="llm_provider"]');
+    providerSel.addEventListener('change', () => {
+      const isLLM = providerSel.value !== 'extractive';
+      form.querySelector('[data-key="llm_api_key"]').closest('.s-row').style.display = isLLM ? '' : 'none';
+      form.querySelector('[data-key="llm_model"]').closest('.s-row').style.display = isLLM ? '' : 'none';
+    });
+    providerSel.dispatchEvent(new Event('change'));
+
+    // 載入音訊裝置清單
+    try {
+      const devRes = await fetch('/api/audio-devices');
+      const devData = await devRes.json();
+      const micSel = document.getElementById('settMicDev');
+      const lbSel = document.getElementById('settLoopbackDev');
+
+      devData.devices.filter(d => d.is_input).forEach(d => {
+        const opt = document.createElement('option');
+        opt.value = d.index;
+        opt.textContent = `${d.name} (${d.host_api})`;
+        if (d.index === s.mic_device_index) opt.selected = true;
+        micSel.appendChild(opt);
+      });
+
+      devData.devices.filter(d => d.is_loopback).forEach(d => {
+        const opt = document.createElement('option');
+        opt.value = d.index;
+        opt.textContent = d.name;
+        if (d.index === s.loopback_device_index) opt.selected = true;
+        lbSel.appendChild(opt);
+      });
+    } catch (e) {
+      console.warn('Could not load audio devices:', e);
+    }
+
+  } catch (err) {
+    form.innerHTML = `<div class="fb-empty">❌ 載入失敗：${err.message}</div>`;
+  }
+}
+
+function sField(key, label, value, type) {
+  return `<div class="s-row">
+    <label class="s-label">${label}</label>
+    <input class="modal-input" data-key="${key}" type="${type}" value="${value || ''}" style="margin-bottom:0;">
+  </div>`;
+}
+
+function sSelect(key, label, value, options) {
+  const opts = options.map(([v, l]) =>
+    `<option value="${v}" ${v === value ? 'selected' : ''}>${l}</option>`
+  ).join('');
+  return `<div class="s-row">
+    <label class="s-label">${label}</label>
+    <select class="modal-input" data-key="${key}" style="margin-bottom:0;">${opts}</select>
+  </div>`;
+}
+
+function sRange(key, label, value, min, max, step) {
+  return `<div class="s-row">
+    <label class="s-label">${label} <span class="s-val" id="v_${key}">${value}</span></label>
+    <input type="range" data-key="${key}" min="${min}" max="${max}" step="${step}" value="${value}"
+      style="width:100%;accent-color:var(--accent);"
+      oninput="document.getElementById('v_${key}').textContent=this.value">
+  </div>`;
+}
+
+async function saveSettings() {
+  const form = document.getElementById('settingsForm');
+  const payload = {};
+
+  form.querySelectorAll('[data-key]').forEach(el => {
+    const key = el.dataset.key;
+    let val = el.value;
+    if (el.type === 'range') val = parseFloat(val);
+    if (key === 'mic_device_index' || key === 'loopback_device_index') val = parseInt(val);
+    payload[key] = val;
+  });
+
+  try {
+    const res = await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+
+    if (res.ok) {
+      toast(`✅ ${data.message}`, 'success');
+      if (data.restart_required) {
+        toast('⚠️ 部分設定需要重啟才會生效', 'error');
+      }
+      toggleSettings();
+    } else {
+      toast(`❌ 儲存失敗：${data.detail || '未知錯誤'}`, 'error');
+    }
+  } catch (err) {
+    toast(`❌ 儲存失敗：${err.message}`, 'error');
+  }
+}
+
+</script>
+
+<!-- ── Settings Modal ─────────────────── -->
+<div id="settingsOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9998;backdrop-filter:blur(4px)" onclick="toggleSettings()"></div>
+<div id="settingsModal" style="display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--bg-700);border:1px solid var(--border);border-radius:16px;padding:24px 28px;width:420px;max-height:80vh;overflow-y:auto;z-index:9999;box-shadow:0 20px 60px rgba(0,0,0,0.5)">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+    <h3 style="margin:0;font-size:16px;color:var(--text-primary)">⚙️ 系統設定</h3>
+    <button onclick="toggleSettings()" style="background:none;border:none;color:var(--text-muted);font-size:18px;cursor:pointer">✕</button>
+  </div>
+
+  <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
+    <label style="font-size:11px;color:var(--accent);font-weight:600;text-transform:uppercase;letter-spacing:1px">🤖 LLM 引擎</label>
+    <select id="sLlmProvider" style="width:100%;margin-top:6px;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px" onchange="onProviderChange()">
+      <option value="extractive">Extractive（免費本地）</option>
+      <option value="openrouter">OpenRouter</option>
+      <option value="openai_compatible">OpenAI 相容 (自訂 Base URL)</option>
+    </select>
+  </div>
+
+  <div id="sLlmFields" style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
+    <label id="lblBaseUrl" style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">Base URL (例如: https://api.minimax.chat/v1)</label>
+    <input type="text" id="sLlmBaseUrl" placeholder="輸入 API Base URL..." style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box;margin-bottom:10px">
+
+    <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">API Key</label>
+    <input type="password" id="sLlmApiKey" placeholder="輸入 API Key..." style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box;margin-bottom:10px">
+
+    <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">模型名稱</label>
+    <input type="text" id="sLlmModel" list="or-models" placeholder="輸入或選擇模型..." style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
+    <datalist id="or-models"></datalist>
+    <div id="sModelHint" style="font-size:10px;color:var(--text-muted);margin-top:4px"></div>
+  </div>
+
+  <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
+    <label style="font-size:11px;color:var(--accent2);font-weight:600;text-transform:uppercase;letter-spacing:1px">🎙 Whisper</label>
+    <div style="display:flex;gap:8px;margin-top:6px">
+      <select id="sWhisperModel" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
+        <option value="tiny">tiny</option>
+        <option value="base">base</option>
+        <option value="small" selected>small</option>
+        <option value="medium">medium</option>
+        <option value="large-v3">large-v3</option>
+      </select>
+      <select id="sWhisperLang" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
+        <option value="zh">中文</option>
+        <option value="en">English</option>
+        <option value="ja">日本語</option>
+        <option value="auto">自動偵測</option>
+      </select>
+    </div>
+  </div>
+
+  <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
+    <label style="font-size:11px;color:var(--accent);font-weight:600;text-transform:uppercase;letter-spacing:1px">🤖 即時糾錯 (Ollama)</label>
+    <div style="display:flex;gap:8px;margin-top:6px;align-items:center">
+      <input type="checkbox" id="sEnableCorrection" style="accent-color:var(--accent);width:16px;height:16px;">
+      <label for="sEnableCorrection" style="font-size:13px;color:var(--text-primary);">啟用本地小模型糾錯</label>
+      <input type="text" id="sCorrectionModel" placeholder="qwen3.5:4b" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;margin-left:8px;">
+    </div>
+  </div>
+
+  <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
+    <label style="font-size:11px;color:var(--warning);font-weight:600;text-transform:uppercase;letter-spacing:1px">✂️ 語意切片設定</label>
+    <div style="margin-top:6px;display:flex;gap:12px">
+      <div style="flex:1">
+        <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">靜音停頓 (秒)</label>
+        <input type="number" id="sSilenceSec" step="0.5" min="0.5" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
+      </div>
+      <div style="flex:1">
+        <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">強行截斷 (秒)</label>
+        <input type="number" id="sMaxChunkSec" step="1" min="5" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
+      </div>
+    </div>
+  </div>
+
+  <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
+    <label style="font-size:11px;color:var(--success);font-weight:600;text-transform:uppercase;letter-spacing:1px">🎤 本機錄音裝置</label>
+    <div style="margin-top:6px">
+      <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">麥克風（你的聲音）</label>
+      <select id="sMicDev" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;margin-bottom:10px">
+        <option value="-1">自動選擇</option>
+      </select>
+      <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">系統音訊（其他人的聲音）</label>
+      <select id="sLoopbackDev" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
+        <option value="-1">自動選擇</option>
+      </select>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:8px;justify-content:flex-end">
+    <button onclick="toggleSettings()" style="padding:8px 16px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-secondary);cursor:pointer;font-size:13px;font-family:inherit">取消</button>
+    <button onclick="saveModalSettings()" style="padding:8px 20px;border-radius:8px;border:none;background:var(--accent);color:#fff;cursor:pointer;font-size:13px;font-weight:600;font-family:inherit">💾 儲存</button>
+  </div>
+</div>
+
+<script>
+// ── Settings Panel ─────────────────────
+const MODEL_HINTS = {
+  openrouter: '可輸入支援的 OpenRouter 模型',
+  extractive: '無需模型，使用本地演算法',
+  openai_compatible: '請手動輸入自訂的模型 ID (例如: minimax-text-01)',
+};
+
+const DEFAULT_MODELS = {
+  openrouter: 'openai/gpt-4o-mini',
+  extractive: '',
+  openai_compatible: 'minimax-text-01',
+};
+
+function toggleSettings() {
+  const m = document.getElementById('settingsModal');
+  const o = document.getElementById('settingsOverlay');
+  const show = m.style.display === 'none';
+  m.style.display = show ? 'block' : 'none';
+  o.style.display = show ? 'block' : 'none';
+  if (show) loadModalSettings();
+}
+
+function onProviderChange() {
+  const p = document.getElementById('sLlmProvider').value;
+  const fields = document.getElementById('sLlmFields');
+  fields.style.display = p === 'extractive' ? 'none' : 'block';
+  document.getElementById('sModelHint').textContent = MODEL_HINTS[p] || '';
+  // 自動填入預設模型
+  const modelInput = document.getElementById('sLlmModel');
+  if (!modelInput.value || Object.values(DEFAULT_MODELS).includes(modelInput.value)) {
+    modelInput.value = DEFAULT_MODELS[p] || '';
+  }
+
+  // 載入 OpenRouter 模型清單
+  if (p === 'openrouter') {
+    fetchOpenRouterModels();
+  }
+
+  // 顯示或隱藏 Base URL
+  const baseUrlEl = document.getElementById('sLlmBaseUrl');
+  const lblBaseUrl = document.getElementById('lblBaseUrl');
+  if (p === 'openai_compatible') {
+    baseUrlEl.style.display = 'block';
+    lblBaseUrl.style.display = 'block';
+  } else {
+    baseUrlEl.style.display = 'none';
+    lblBaseUrl.style.display = 'none';
+  }
+}
+
+async function fetchOpenRouterModels() {
+  try {
+    const hint = document.getElementById('sModelHint');
+    hint.textContent = '載入模型清單中...';
+    const r = await fetch('/api/settings/openrouter/models');
+    const d = await r.json();
+    const datalist = document.getElementById('or-models');
+    datalist.innerHTML = '';
+    d.models.forEach(m => {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.name;
+      datalist.appendChild(opt);
+    });
+    hint.textContent = MODEL_HINTS['openrouter'];
+  } catch (e) {
+    document.getElementById('sModelHint').textContent = '⚠️ 模型清單載入失敗，請自行輸入模型 ID。';
+  }
+}
+
+async function loadModalSettings() {
+  try {
+    const r = await fetch('/api/settings');
+    const d = await r.json();
+    document.getElementById('sLlmProvider').value = d.llm_provider || 'extractive';
+    document.getElementById('sLlmApiKey').value = d.llm_api_key || '';
+    document.getElementById('sLlmBaseUrl').value = d.llm_base_url || '';
+    document.getElementById('sLlmModel').value = d.llm_model || '';
+    document.getElementById('sWhisperModel').value = d.whisper_model || 'small';
+    document.getElementById('sWhisperLang').value = d.whisper_language || 'zh';
+    document.getElementById('sSilenceSec').value = d.silence_threshold_sec || 3.0;
+    document.getElementById('sMaxChunkSec').value = d.max_chunk_duration_sec || 20.0;
+    document.getElementById('sEnableCorrection').checked = d.enable_correction !== false;
+    document.getElementById('sCorrectionModel').value = d.correction_model || 'qwen3.5:4b';
+    onProviderChange();
+
+    // 載入音訊裝置
+    try {
+      const devRes = await fetch('/api/audio-devices');
+      const devData = await devRes.json();
+      const micSel = document.getElementById('sMicDev');
+      const lbSel = document.getElementById('sLoopbackDev');
+      
+      // 保留自動選擇選項
+      micSel.innerHTML = '<option value="-1">自動選擇</option>';
+      lbSel.innerHTML = '<option value="-1">自動選擇</option>';
+
+      devData.devices.filter(dev => dev.is_input).forEach(dev => {
+        const opt = document.createElement('option');
+        opt.value = dev.index;
+        opt.textContent = `${dev.name} (${dev.host_api})`;
+        if (dev.index === d.mic_device_index) opt.selected = true;
+        micSel.appendChild(opt);
+      });
+
+      devData.devices.filter(dev => dev.is_loopback).forEach(dev => {
+        const opt = document.createElement('option');
+        opt.value = dev.index;
+        opt.textContent = dev.name;
+        if (dev.index === d.loopback_device_index) opt.selected = true;
+        lbSel.appendChild(opt);
+      });
+    } catch (e) {
+      console.warn('無法載入音訊裝置', e);
+    }
+
+  } catch (e) {
+    toast('❌ 載入設定失敗', 'error');
+  }
+}
+
+async function saveModalSettings() {
+  const body = {
+    llm_provider: document.getElementById('sLlmProvider').value,
+    llm_model: document.getElementById('sLlmModel').value,
+    llm_base_url: document.getElementById('sLlmBaseUrl').value,
+    whisper_model: document.getElementById('sWhisperModel').value,
+    whisper_language: document.getElementById('sWhisperLang').value,
+    silence_threshold_sec: parseFloat(document.getElementById('sSilenceSec').value),
+    max_chunk_duration_sec: parseFloat(document.getElementById('sMaxChunkSec').value),
+    enable_correction: document.getElementById('sEnableCorrection').checked,
+    correction_model: document.getElementById('sCorrectionModel').value,
+    mic_device_index: parseInt(document.getElementById('sMicDev').value),
+    loopback_device_index: parseInt(document.getElementById('sLoopbackDev').value),
+  };
+  const key = document.getElementById('sLlmApiKey').value;
+  if (key && !key.includes('****')) body.llm_api_key = key;
+
+  try {
+    const r = await fetch('/api/settings', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    const d = await r.json();
+    toast('✅ ' + d.message, 'success');
+    if (d.restart_required) toast('⚠️ 部分設定需重啟後生效', 'error');
+    toggleSettings();
+  } catch (e) {
+    toast('❌ 儲存失敗：' + e.message, 'error');
+  }
+}
+</script>
+</body>
+</html>

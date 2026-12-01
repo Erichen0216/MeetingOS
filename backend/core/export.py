@@ -1,0 +1,239 @@
+"""
+會議轉錄匯出 + 自動摘要
+結束錄製時自動產生：
+  1. 逐字稿 .txt（含時間、講者、內容）
+  2. 結構化 .json（方便程式比對音訊）
+  3. 自動摘要（關鍵議題 + 待辦事項）
+"""
+
+import json
+import logging
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import List, Optional
+
+from backend.config import DATA_DIR
+from backend.db.database import get_session
+from backend.db.models import Meeting, TranscriptSegment
+
+logger = logging.getLogger("meetingos.export")
+
+TRANSCRIPTS_DIR = DATA_DIR / "transcripts"
+TRANSCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _fmt_time(seconds: float) -> str:
+    """秒數 → HH:MM:SS"""
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = int(seconds % 60)
+    return f"{h:02d}:{m:02d}:{s:02d}"
+
+
+def export_transcript(meeting_id: str) -> Optional[dict]:
+    """
+    匯出會議轉錄為 .txt 和 .json。
+    回傳 { txt_path, json_path, summary, segment_count }
+    """
+    session = get_session()
+    try:
+        meeting = session.query(Meeting).filter(Meeting.id == meeting_id).first()
+        if not meeting:
+            logger.warning(f"Meeting not found: {meeting_id}")
+            return None
+
+        segments = (
+            session.query(TranscriptSegment)
+            .filter(TranscriptSegment.meeting_id == meeting_id)
+            .order_by(TranscriptSegment.timestamp)
+            .all()
+        )
+
+        if not segments:
+            logger.warning(f"No segments for meeting: {meeting_id}")
+            return None
+
+        # 檔名
+        channel = meeting.channel_name or "meeting"
+        ts = (meeting.started_at or datetime.utcnow()).strftime("%Y%m%d_%H%M%S")
+        base_name = f"{channel}_{ts}"
+
+        # ── 產生 TXT ─────────────────────
+        lines = []
+        lines.append(f"═══════════════════════════════════════")
+        lines.append(f"  MeetingOS 會議逐字稿")
+        lines.append(f"═══════════════════════════════════════")
+        lines.append(f"會議名稱：{meeting.title}")
+        channel_display = {"local": "本機錄音"}.get(meeting.channel_name, meeting.channel_name) or "無"
+        lines.append(f"頻道：{channel_display}")
+        lines.append(f"開始時間：{meeting.started_at.strftime('%Y/%m/%d %H:%M:%S') if meeting.started_at else '無'}")
+        lines.append(f"結束時間：{meeting.stopped_at.strftime('%Y/%m/%d %H:%M:%S') if meeting.stopped_at else '無'}")
+        lines.append(f"時長：{_fmt_time(meeting.duration_sec or 0)}")
+        lines.append(f"總段數：{len(segments)}")
+        lines.append(f"───────────────────────────────────────")
+        lines.append("")
+
+        for seg in segments:
+            time_str = _fmt_time(seg.timestamp)
+            lines.append(f"[{time_str}] {seg.speaker_name}: {seg.text}")
+
+        # 摘要
+        summary = generate_summary(segments, meeting)
+        lines.append("")
+        lines.append(f"───────────────────────────────────────")
+        lines.append(f"  📋 自動摘要")
+        lines.append(f"───────────────────────────────────────")
+        lines.append(summary)
+
+        txt_path = TRANSCRIPTS_DIR / f"{base_name}.txt"
+        txt_path.write_text("\n".join(lines), encoding="utf-8")
+
+        # ── 產生 JSON ────────────────────
+        json_data = {
+            "meeting": {
+                "id": meeting.id,
+                "title": meeting.title,
+                "channel_name": meeting.channel_name,
+                "platform": meeting.platform,
+                "started_at": meeting.started_at.isoformat() if meeting.started_at else None,
+                "stopped_at": meeting.stopped_at.isoformat() if meeting.stopped_at else None,
+                "duration_sec": meeting.duration_sec,
+            },
+            "summary": summary,
+            "segments": [
+                {
+                    "id": seg.id,
+                    "timestamp": seg.timestamp,
+                    "time_display": _fmt_time(seg.timestamp),
+                    "speaker_id": seg.speaker_id,
+                    "speaker_name": seg.speaker_name,
+                    "text": seg.text,
+                    "confidence": seg.confidence,
+                    "language": seg.language,
+                }
+                for seg in segments
+            ],
+        }
+
+        json_path = TRANSCRIPTS_DIR / f"{base_name}.json"
+        json_path.write_text(
+            json.dumps(json_data, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+        logger.info(f"Transcript exported: {base_name} ({len(segments)} segments)")
+
+        return {
+            "txt_path": str(txt_path),
+            "json_path": str(json_path),
+            "txt_name": txt_path.name,
+            "json_name": json_path.name,
+            "summary": summary,
+            "segment_count": len(segments),
+        }
+
+    except Exception as e:
+        logger.error(f"Export error: {e}", exc_info=True)
+        return None
+    finally:
+        session.close()
+
+
+def generate_summary(segments: List[TranscriptSegment], meeting: Meeting) -> str:
+    """
+    從轉錄段落自動產生會議摘要。
+    使用 extractive 方法：提取講者統計、關鍵議題、待辦事項。
+    """
+    if not segments:
+        return "（無內容）"
+
+    # ── 講者統計 ─────────────────────
+    speaker_stats = {}
+    all_text = []
+    for seg in segments:
+        name = seg.speaker_name
+        if name not in speaker_stats:
+            speaker_stats[name] = {"count": 0, "chars": 0, "first": seg.timestamp}
+        speaker_stats[name]["count"] += 1
+        speaker_stats[name]["chars"] += len(seg.text)
+        all_text.append(seg.text)
+
+    full_text = " ".join(all_text)
+
+    # 嘗試呼叫 LLM
+    try:
+        from backend.core.llm import generate_llm_summary
+        llm_res = generate_llm_summary(full_text)
+        if llm_res:
+            return llm_res
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        pass  # 失敗則退回 extractive
+
+    lines = []
+
+    # 參與者
+    lines.append("【參與者】")
+    for name, stats in sorted(speaker_stats.items(), key=lambda x: -x[1]["count"]):
+        lines.append(f"  • {name}：{stats['count']} 次發言，約 {stats['chars']} 字")
+
+    # ── 關鍵議題（提取含關鍵詞的句子）─────
+    topic_keywords = [
+        "討論", "決定", "同意", "反對", "提案", "建議", "問題",
+        "結論", "方案", "投票", "確認", "報告", "分析",
+        "預算", "進度", "風險", "計劃", "目標", "成果",
+    ]
+    topics = []
+    seen = set()
+    for seg in segments:
+        text = seg.text.strip()
+        if len(text) < 8:
+            continue
+        for kw in topic_keywords:
+            if kw in text and text not in seen:
+                topics.append(f"  • [{_fmt_time(seg.timestamp)}] {seg.speaker_name}: {text}")
+                seen.add(text)
+                break
+        if len(topics) >= 8:
+            break
+
+    if topics:
+        lines.append("")
+        lines.append("【關鍵議題】")
+        lines.extend(topics)
+
+    # ── 待辦事項（提取含動作的句子）────
+    action_patterns = [
+        r"要|需要|必須|應該|請|麻煩|負責|跟進|確認|聯絡|準備|處理|完成|送出|提交",
+    ]
+    actions = []
+    for seg in segments:
+        text = seg.text.strip()
+        if len(text) < 6:
+            continue
+        for pat in action_patterns:
+            if re.search(pat, text) and text not in seen:
+                # 檢查是否像一個行動項目
+                if any(w in text for w in ["我", "你", "他", "她", "下午", "明天", "今天", "之後"]):
+                    actions.append(f"  • {seg.speaker_name}: {text}")
+                    seen.add(text)
+                    break
+        if len(actions) >= 5:
+            break
+
+    if actions:
+        lines.append("")
+        lines.append("【待辦事項】")
+        lines.extend(actions)
+
+    # ── 會議統計 ─────────────────────
+    lines.append("")
+    lines.append("【統計】")
+    lines.append(f"  • 時長：{_fmt_time(meeting.duration_sec or 0)}")
+    lines.append(f"  • 發言段數：{len(segments)}")
+    lines.append(f"  • 參與者：{len(speaker_stats)} 人")
+    lines.append(f"  • 總字數：{len(full_text)}")
+
+    return "\n".join(lines)

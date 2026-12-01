@@ -1,0 +1,31 @@
+# ── Secrets ─────────────────────────────
+# 含 LLM_API_KEY 等金鑰；範本請改 backend/.env.example
+.env
+backend/.env
+
+# ── Runtime data（會議內容、資料庫、向量庫、錄音錄影）──
+backend/data/
+
+# ── Python ──────────────────────────────
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+htmlcov/
+.coverage
+openapi.json
+.secrets-report.json
+bandit-report.json
+
+# ── Node ────────────────────────────────
+node_modules/
+
+# ── OS / Editor ─────────────────────────
+Thumbs.db
+.DS_Store
+
+# ── 本機封存（不進版控）─────────────
+.local-archive/

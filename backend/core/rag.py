@@ -1,0 +1,327 @@
+"""
+MeetingOS RAG 引擎 — 基於 ChromaDB 的向量檢索
+每個 transcript segment 自動索引至 ChromaDB，
+查詢時按語意相似度撈取最相關段落作為 LLM 上下文。
+"""
+
+import logging
+from pathlib import Path
+from typing import List, Optional
+
+import chromadb
+from chromadb.config import Settings as ChromaSettings
+from chromadb.utils import embedding_functions
+
+from backend.config import DATA_DIR
+from backend.db.database import get_session
+from backend.db.models import Meeting, TranscriptSegment
+
+logger = logging.getLogger("meetingos.rag")
+
+# Embedding 模型：multilingual-e5-base（支援 100+ 語言，中文優秀）
+EMBEDDING_MODEL = "intfloat/multilingual-e5-base"
+
+CHROMA_DIR = DATA_DIR / "chroma"
+CHROMA_DIR.mkdir(parents=True, exist_ok=True)
+
+# 全域 ChromaDB client (persistent)
+_client: Optional[chromadb.ClientAPI] = None
+_collection = None
+
+
+def _get_client():
+    global _client
+    if _client is None:
+        _client = chromadb.PersistentClient(
+            path=str(CHROMA_DIR),
+            settings=ChromaSettings(anonymized_telemetry=False),
+        )
+    return _client
+
+
+def _get_collection():
+    """取得或建立 transcript segments collection"""
+    global _collection
+    if _collection is None:
+        client = _get_client()
+        ef = embedding_functions.SentenceTransformerEmbeddingFunction(
+            model_name=EMBEDDING_MODEL,
+        )
+        _collection = client.get_or_create_collection(
+            name="transcript_segments_e5",
+            embedding_function=ef,
+            metadata={"hnsw:space": "cosine"},
+        )
+    return _collection
+
+
+def _segment_id(seg_id: int) -> str:
+    return f"seg_{seg_id}"
+
+
+def _fmt_time(seconds: float) -> str:
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = int(seconds % 60)
+    return f"{h:02d}:{m:02d}:{s:02d}"
+
+
+# ── 索引操作 ──────────────────────────
+
+def index_segment(segment: TranscriptSegment):
+    """將單個 transcript segment 索引到 ChromaDB"""
+    if not segment.text or len(segment.text.strip()) < 2:
+        return
+
+    col = _get_collection()
+    doc_id = _segment_id(segment.id)
+
+    col.upsert(
+        ids=[doc_id],
+        documents=[segment.text],
+        metadatas=[{
+            "meeting_id": segment.meeting_id,
+            "speaker_id": segment.speaker_id,
+            "speaker_name": segment.speaker_name,
+            "timestamp": segment.timestamp,
+            "confidence": segment.confidence or 0.0,
+            "language": segment.language or "zh",
+        }],
+    )
+
+
+def index_meeting(meeting_id: str) -> int:
+    """將整個 meeting 的所有 segments 索引到 ChromaDB"""
+    session = get_session()
+    try:
+        segments = (
+            session.query(TranscriptSegment)
+            .filter(TranscriptSegment.meeting_id == meeting_id)
+            .order_by(TranscriptSegment.timestamp)
+            .all()
+        )
+        if not segments:
+            return 0
+
+        col = _get_collection()
+        batch_size = 100
+        count = 0
+
+        for i in range(0, len(segments), batch_size):
+            batch = segments[i:i + batch_size]
+            ids = []
+            docs = []
+            metas = []
+
+            for seg in batch:
+                if not seg.text or len(seg.text.strip()) < 2:
+                    continue
+                ids.append(_segment_id(seg.id))
+                docs.append(seg.text)
+                metas.append({
+                    "meeting_id": seg.meeting_id,
+                    "speaker_id": seg.speaker_id,
+                    "speaker_name": seg.speaker_name,
+                    "timestamp": seg.timestamp,
+                    "confidence": seg.confidence or 0.0,
+                    "language": seg.language or "zh",
+                })
+
+            if ids:
+                col.upsert(ids=ids, documents=docs, metadatas=metas)
+                count += len(ids)
+
+        logger.info(f"Indexed {count} segments for meeting {meeting_id}")
+        return count
+    finally:
+        session.close()
+
+
+def reindex_all() -> int:
+    """重新索引所有 meetings"""
+    session = get_session()
+    try:
+        meetings = session.query(Meeting).all()
+        total = 0
+        for m in meetings:
+            total += index_meeting(m.id)
+        logger.info(f"Reindexed all: {total} segments across {len(meetings)} meetings")
+        return total
+    finally:
+        session.close()
+
+
+# ── BM25 搜尋 ──────────────────────────
+
+def _bm25_search(query_text, meeting_ids=None, n_results=30):
+    """BM25 關鍵字搜尋"""
+    import re
+    from rank_bm25 import BM25Okapi
+
+    session = get_session()
+    try:
+        q = session.query(TranscriptSegment).order_by(TranscriptSegment.timestamp)
+        if meeting_ids and "ALL" not in meeting_ids:
+            q = q.filter(TranscriptSegment.meeting_id.in_(meeting_ids))
+        segments = q.all()
+        if not segments:
+            return []
+
+        def tokenize(text):
+            return re.findall(r'[a-zA-Z0-9]+|[\u4e00-\u9fff]', text.lower())
+
+        corpus = [tokenize(seg.text) for seg in segments]
+        if not corpus or all(len(c) == 0 for c in corpus):
+            return []
+
+        bm25 = BM25Okapi(corpus)
+        scores = bm25.get_scores(tokenize(query_text))
+        indexed = sorted(enumerate(scores), key=lambda x: -x[1])[:n_results]
+
+        results = []
+        for idx, score in indexed:
+            if score <= 0:
+                continue
+            seg = segments[idx]
+            results.append({
+                "text": seg.text,
+                "speaker_name": seg.speaker_name,
+                "timestamp": seg.timestamp,
+                "time_display": _fmt_time(seg.timestamp),
+                "meeting_id": seg.meeting_id,
+                "score": round(float(score), 3),
+                "method": "bm25",
+            })
+        return results
+    finally:
+        session.close()
+
+
+# ── 向量搜尋 ──────────────────────────
+
+def _vector_search(query_text, meeting_ids=None, n_results=30):
+    """ChromaDB 向量語意搜尋"""
+    col = _get_collection()
+    if col.count() == 0:
+        return []
+
+    where_filter = None
+    if meeting_ids and "ALL" not in meeting_ids:
+        if len(meeting_ids) == 1:
+            where_filter = {"meeting_id": meeting_ids[0]}
+        else:
+            where_filter = {"meeting_id": {"$in": meeting_ids}}
+
+    try:
+        results = col.query(
+            query_texts=[query_text],
+            n_results=min(n_results, col.count()),
+            where=where_filter,
+        )
+    except Exception as e:
+        logger.error(f"ChromaDB query error: {e}")
+        return []
+
+    if not results or not results["documents"] or not results["documents"][0]:
+        return []
+
+    output = []
+    for doc, meta, dist in zip(
+        results["documents"][0],
+        results["metadatas"][0],
+        results["distances"][0] if results.get("distances") else [0] * len(results["documents"][0]),
+    ):
+        output.append({
+            "text": doc,
+            "speaker_name": meta.get("speaker_name", "Unknown"),
+            "timestamp": meta.get("timestamp", 0),
+            "time_display": _fmt_time(meta.get("timestamp", 0)),
+            "meeting_id": meta.get("meeting_id", ""),
+            "score": round(1 - dist, 3),
+            "method": "vector",
+        })
+    return output
+
+
+# ── RRF 融合 ──────────────────────────
+
+def _rrf(vec_results, bm25_results, k=60, n=15):
+    """Reciprocal Rank Fusion"""
+    scores = {}
+    items = {}
+    methods = {}
+
+    for rank, item in enumerate(vec_results):
+        key = item["text"]
+        scores[key] = scores.get(key, 0) + 1.0 / (k + rank)
+        items.setdefault(key, item)
+        methods.setdefault(key, set()).add("vector")
+
+    for rank, item in enumerate(bm25_results):
+        key = item["text"]
+        scores[key] = scores.get(key, 0) + 1.0 / (k + rank)
+        items.setdefault(key, item)
+        methods.setdefault(key, set()).add("bm25")
+
+    ranked = sorted(scores.keys(), key=lambda x: -scores[x])
+    return [{
+        **items[k],
+        "score": round(scores[k], 4),
+        "method": "+".join(sorted(methods[k])),
+    } for k in ranked[:n]]
+
+
+# ── Hybrid Search ─────────────────────
+
+def query_segments(query_text, meeting_ids=None, n_results=15, hybrid=True):
+    """Hybrid Search：向量 + BM25 + RRF 融合"""
+    if not hybrid:
+        return _vector_search(query_text, meeting_ids, n_results)
+
+    vec = _vector_search(query_text, meeting_ids, 30)
+    bm25 = _bm25_search(query_text, meeting_ids, 30)
+    return _rrf(vec, bm25, n=n_results)
+
+
+def build_rag_context(
+    query_text: str,
+    meeting_ids: Optional[List[str]] = None,
+    n_results: int = 15,
+) -> str:
+    """
+    查詢後組裝成 LLM 可用的上下文字串。
+    """
+    results = query_segments(query_text, meeting_ids, n_results)
+
+    if not results:
+        return "（目前沒有相關的會議記錄內容）"
+
+    # 取得 meeting titles
+    meeting_titles = {}
+    if results:
+        unique_ids = set(r["meeting_id"] for r in results)
+        session = get_session()
+        try:
+            meetings = session.query(Meeting).filter(Meeting.id.in_(unique_ids)).all()
+            for m in meetings:
+                meeting_titles[m.id] = m.title or m.channel_name or "未命名"
+        finally:
+            session.close()
+
+    lines = []
+    for r in results:
+        title = meeting_titles.get(r["meeting_id"], "未知會議")
+        lines.append(f"[{r['time_display']}] [{title}] {r['speaker_name']}: {r['text']} (相關度: {r['score']})")
+
+    return "\n".join(lines)
+
+
+# ── 管理操作 ──────────────────────────
+
+def get_stats() -> dict:
+    """取得 ChromaDB 統計"""
+    col = _get_collection()
+    return {
+        "total_segments": col.count(),
+        "chroma_dir": str(CHROMA_DIR),
+    }

@@ -1,0 +1,308 @@
+"""
+MeetingOS Audio Pipeline — VAD → STT → 品質檢查 → 推送
+核心音訊處理管線，對應 docs/design-blueprint.md §6.1
+
+流程：
+  Audio Chunk (PCM 16kHz)
+    → Silero VAD（靜音過濾）
+    → Whisper STT（語音→文字）
+    → STTQualityGuard（幻覺偵測）
+    → Callback（WebSocket 推送 + DB 寫入）
+"""
+
+import asyncio
+import io
+import logging
+import time
+import threading
+from dataclasses import dataclass
+from typing import Callable, Optional
+
+import numpy as np
+
+from backend.config import Settings
+from backend.core.stt_quality_guard import STTQualityGuard
+from backend.core.zh_text import to_traditional_transcript
+
+logger = logging.getLogger("meetingos.audio")
+
+
+def _normalize_for_echo(text: str) -> str:
+    """只保留文字與數字（去除標點、空白），供 prompt 回聲比對"""
+    return "".join(ch for ch in text if ch.isalnum())
+
+
+def is_prompt_echo(segment_text: str, prompt: str,
+                   min_len: int = 4, threshold: float = 0.8) -> bool:
+    """判斷 Whisper 輸出的段落是否只是 initial_prompt 的回聲（幻覺）。
+
+    以「段落字元中，依序出現在 prompt 裡的比例」判斷，
+    可涵蓋 Whisper 吐出 prompt 時漏字 / 改標點的變體，例如
+    「請務必使用繁體中文）輸出。」。
+    """
+    import difflib
+
+    seg = _normalize_for_echo(segment_text)
+    ref = _normalize_for_echo(prompt)
+    if len(seg) < min_len or not ref:
+        return False
+    matcher = difflib.SequenceMatcher(None, seg, ref, autojunk=False)
+    matched = sum(block.size for block in matcher.get_matching_blocks())
+    return matched / len(seg) >= threshold
+
+
+@dataclass
+class TranscriptResult:
+    """單一轉錄結果"""
+    speaker_id: str
+    speaker_name: str
+    text: str
+    timestamp: float      # 相對會議開始的秒數
+    confidence: float
+    language: str
+    inference_ms: float
+
+
+class WhisperTranscriber:
+    """
+    faster-whisper 封裝。
+    使用 Semaphore 確保 GPU 單一存取（實驗 2 驗證的架構）。
+    """
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self._model = None
+        self._lock = threading.Semaphore(1)  # GPU 單一存取
+        self._loaded = False
+
+    def load(self):
+        """懶載入 Whisper 模型"""
+        if self._loaded:
+            return
+        from faster_whisper import WhisperModel
+        logger.info(f"Loading faster-whisper {self.settings.whisper_model} "
+                     f"(device={self.settings.whisper_device}, "
+                     f"compute={self.settings.whisper_compute_type})")
+        self._model = WhisperModel(
+            self.settings.whisper_model,
+            device=self.settings.whisper_device,
+            compute_type=self.settings.whisper_compute_type,
+        )
+        self._loaded = True
+        logger.info("Whisper model loaded.")
+
+    def _parse_languages(self) -> list[str | None]:
+        """
+        解析語言設定。
+        - "zh"       → ["zh"]
+        - "zh,en"    → ["zh", "en"]  (dual-pass)
+        - "auto" / "" → [None]       (auto-detect)
+        """
+        raw = self.settings.whisper_language.strip()
+        if not raw or raw == "auto":
+            return [None]
+        langs = [l.strip() for l in raw.split(",") if l.strip()]
+        return langs if langs else [None]
+
+    def _transcribe_single(self, audio: np.ndarray,
+                           language: str | None) -> tuple[str, float, str]:
+        """單一語言轉錄，回傳 (text, avg_logprob, detected_language)"""
+        prompt = self.settings.whisper_initial_prompt or ""
+        if "zh" in str(language) or str(language) == "None":
+            # 強制繁體中文的魔法咒語
+            prompt = "以下是一段會議記錄對話，請務必使用繁體中文（台灣）輸出。" + prompt
+            
+        prompt = prompt if prompt else None
+
+        segments, info = self._model.transcribe(
+            audio,
+            language=language,
+            beam_size=5,
+            best_of=3,
+            patience=1.5,
+            initial_prompt=prompt,
+            vad_filter=True,
+            vad_parameters=dict(
+                min_silence_duration_ms=500,
+                speech_pad_ms=200,
+            ),
+            no_speech_threshold=0.6,
+            log_prob_threshold=-1.0,
+            condition_on_previous_text=False,
+        )
+
+        text_parts = []
+        log_probs = []
+        for seg in segments:
+            # 低音量 / 雜訊片段時 Whisper 常把 initial_prompt 原樣吐出來當逐字稿
+            if prompt and is_prompt_echo(seg.text, prompt):
+                logger.info(f"Dropped prompt-echo segment: {seg.text.strip()}")
+                continue
+            text_parts.append(seg.text)
+            log_probs.append(seg.avg_logprob)
+        text = " ".join(text_parts).strip()
+        avg_lp = sum(log_probs) / len(log_probs) if log_probs else -float("inf")
+        detected = info.language or language or "zh"
+        return text, avg_lp, detected
+
+    def transcribe(self, audio: np.ndarray) -> tuple[str, float, str]:
+        """
+        轉錄音訊。
+        若 WHISPER_LANGUAGE=zh,en → dual-pass，各轉一次取 avg_logprob 最高者。
+        Returns: (text, avg_log_prob, language)
+        """
+        if not self._loaded:
+            self.load()
+
+        self._lock.acquire()
+        try:
+            languages = self._parse_languages()
+
+            if len(languages) == 1:
+                # 單語言或 auto-detect
+                return self._transcribe_single(audio, languages[0])
+
+            # ── dual-pass：多語言競逐 ──────────────
+            best_text, best_lp, best_lang = "", -float("inf"), "zh"
+            for lang in languages:
+                text, lp, detected = self._transcribe_single(audio, lang)
+                if not text:
+                    continue
+                logger.debug(f"  [{lang}] logprob={lp:.3f} text={text[:40]}")
+                if lp > best_lp:
+                    best_text, best_lp, best_lang = text, lp, detected
+
+            return best_text, best_lp, best_lang
+        finally:
+            self._lock.release()
+
+    def unload(self):
+        """釋放模型"""
+        if self._model:
+            del self._model
+            self._model = None
+            self._loaded = False
+            import gc
+            gc.collect()
+            logger.info("Whisper model unloaded.")
+
+
+class AudioPipeline:
+    """
+    核心音訊處理管線。
+    
+    使用方法：
+        pipeline = AudioPipeline(settings, on_transcript=callback)
+        pipeline.start()
+        pipeline.push_chunk(audio_pcm, speaker_id, speaker_name)
+        ...
+        pipeline.stop()
+    """
+
+    def __init__(self, settings: Settings, 
+                 on_transcript: Optional[Callable] = None):
+        self.settings = settings
+        self.on_transcript = on_transcript  # async callback(TranscriptResult)
+        self.transcriber = WhisperTranscriber(settings)
+        self.quality_guard = STTQualityGuard()
+        self._running = False
+        self._meeting_start_time: float = 0.0
+        self._queue: asyncio.Queue = asyncio.Queue()
+        self._worker_task: Optional[asyncio.Task] = None
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def start(self, loop: Optional[asyncio.AbstractEventLoop] = None):
+        """啟動管線"""
+        self.transcriber.load()
+        self._running = True
+        self._meeting_start_time = time.time()
+        self._loop = loop or asyncio.get_event_loop()
+        self._worker_task = self._loop.create_task(self._worker())
+        logger.info("AudioPipeline started.")
+
+    async def stop(self):
+        """停止管線"""
+        self._running = False
+        if self._worker_task:
+            self._worker_task.cancel()
+            try:
+                await self._worker_task
+            except asyncio.CancelledError:
+                pass
+        logger.info("AudioPipeline stopped.")
+
+    def push_chunk(self, audio: np.ndarray, speaker_id: str, speaker_name: str):
+        """推入音訊 chunk（非同步安全）"""
+        if not self._running:
+            return
+        try:
+            if self._loop and self._loop.is_running():
+                self._loop.call_soon_threadsafe(
+                    self._queue.put_nowait,
+                    (audio, speaker_id, speaker_name, time.time())
+                )
+        except Exception as e:
+            logger.warning(f"Failed to push chunk: {e}")
+
+    async def _worker(self):
+        """背景 worker：從 queue 取出 chunk → 轉錄 → 回調"""
+        logger.info("AudioPipeline worker started.")
+        while self._running:
+            try:
+                item = await asyncio.wait_for(self._queue.get(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
+            except asyncio.CancelledError:
+                break
+
+            audio, speaker_id, speaker_name, submit_time = item
+
+            # 靜音過濾
+            if self.quality_guard.is_silent(audio):
+                continue
+
+            # 轉錄（在 executor 中執行，避免阻塞事件迴圈）
+            try:
+                t0 = time.time()
+                text, confidence, language = await self._loop.run_in_executor(
+                    None, self.transcriber.transcribe, audio
+                )
+                inference_ms = (time.time() - t0) * 1000
+            except Exception as e:
+                logger.error(f"Transcription error: {e}")
+                continue
+
+            if not text or len(text.strip()) < 1:
+                continue
+
+            # 品質檢查
+            check_result = self.quality_guard.check(
+                text, audio, inference_time_sec=inference_ms / 1000
+            )
+            if not check_result["passed"]:
+                logger.warning(f"Quality check failed for {speaker_name}: {check_result['issues']}")
+                continue
+
+            # 輸出一律繁體中文 + 全形標點（Whisper 即使有 initial_prompt 仍會輸出簡體）
+            text = to_traditional_transcript(text.strip())
+
+            # 建構結果
+            timestamp = submit_time - self._meeting_start_time
+            result = TranscriptResult(
+                speaker_id=speaker_id,
+                speaker_name=speaker_name,
+                text=text.strip(),
+                timestamp=round(timestamp, 2),
+                confidence=confidence,
+                language=language,
+                inference_ms=round(inference_ms, 1),
+            )
+
+            logger.info(f"[{timestamp:.1f}s] {speaker_name}: {text.strip()}")
+
+            # 回調
+            if self.on_transcript:
+                try:
+                    await self.on_transcript(result)
+                except Exception as e:
+                    logger.error(f"Transcript callback error: {e}")

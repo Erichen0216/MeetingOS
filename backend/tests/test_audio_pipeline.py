@@ -1,0 +1,150 @@
+"""
+Audio Pipeline 單元測試
+"""
+
+import sys
+import os
+import numpy as np
+import pytest
+
+# 確保 backend 可被 import
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+
+from backend.core.stt_quality_guard import STTQualityGuard
+
+
+class TestSTTQualityGuard:
+    """STTQualityGuard 品質守門員測試"""
+
+    def setup_method(self):
+        self.guard = STTQualityGuard()
+
+    def _make_audio(self, duration=3.0, amplitude=0.5, sr=16000):
+        """生成測試音訊"""
+        t = np.linspace(0, duration, int(sr * duration), dtype=np.float32)
+        return amplitude * np.sin(2 * np.pi * 440 * t)
+
+    def _make_silent(self, duration=3.0, sr=16000):
+        """生成靜音"""
+        return np.zeros(int(sr * duration), dtype=np.float32)
+
+    # ── 靜音偵測 ──────────────────────────
+
+    def test_is_silent_with_silence(self):
+        audio = self._make_silent()
+        assert self.guard.is_silent(audio) is True
+
+    def test_is_silent_with_speech(self):
+        audio = self._make_audio(amplitude=0.3)
+        assert self.guard.is_silent(audio) is False
+
+    def test_is_silent_with_empty(self):
+        audio = np.array([], dtype=np.float32)
+        assert self.guard.is_silent(audio) is True
+
+    # ── 幻覺偵測 ──────────────────────────
+
+    def test_no_hallucination_on_normal_text(self):
+        audio = self._make_audio()
+        result = self.guard.detect_hallucination("這是一段正常的會議對話", audio)
+        assert result == ""
+
+    def test_repeat_hallucination(self):
+        audio = self._make_audio()
+        # 大量重複字元 — Whisper 幻覺常見模式
+        text = "啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊"
+        result = self.guard.detect_hallucination(text, audio)
+        assert result == "repeat_hallucination"
+
+    def test_volume_hallucination(self):
+        audio = self._make_audio(duration=1.0)  # 1 秒音訊
+        # 超長輸出（每秒 > 15 字）
+        text = "這是一段非常非常非常非常非常非常非常非常長的文字輸出"
+        result = self.guard.detect_hallucination(text, audio)
+        assert result == "volume_hallucination"
+
+    def test_no_hallucination_on_short_text(self):
+        audio = self._make_audio()
+        result = self.guard.detect_hallucination("好", audio)
+        assert result == ""
+
+    # ── 綜合品質檢查 ──────────────────────
+
+    def test_check_passes_normal(self):
+        audio = self._make_audio()
+        result = self.guard.check("正常的會議對話", audio)
+        assert result["passed"] is True
+        assert result["issues"] == []
+        assert result["text"] == "正常的會議對話"
+
+    def test_check_fails_on_repeat(self):
+        audio = self._make_audio()
+        result = self.guard.check("啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊", audio)
+        assert result["passed"] is False
+        assert "repeat_hallucination" in result["issues"]
+        assert result["text"] == ""
+
+    def test_check_fails_on_timeout(self):
+        audio = self._make_audio()
+        result = self.guard.check("正常文字", audio, inference_time_sec=100.0)
+        assert result["passed"] is False
+        assert "timeout" in result["issues"]
+
+    def test_check_fails_on_silent_hallucination(self):
+        audio = self._make_silent()
+        result = self.guard.check("這不應該在靜音中出現的長文字", audio)
+        assert result["passed"] is False
+        assert "silent_hallucination" in result["issues"]
+
+    def test_check_passes_silent_with_no_text(self):
+        audio = self._make_silent()
+        result = self.guard.check("", audio)
+        assert result["passed"] is True
+
+
+class TestAudioPipelineConfig:
+    """AudioPipeline 設定與狀態測試"""
+
+    def test_config_loads(self):
+        from backend.config import Settings
+        s = Settings()
+        assert s.whisper_model == "large-v3"
+        assert s.audio_sample_rate == 16000
+        assert s.audio_chunk_duration_sec == 3.0
+
+    def test_pipeline_creation(self):
+        from backend.config import Settings
+        from backend.core.audio_pipeline import AudioPipeline
+        s = Settings(whisper_device="cpu")
+        pipeline = AudioPipeline(s)
+        assert pipeline._running is False
+        assert pipeline.transcriber._loaded is False
+
+
+class TestPromptEcho:
+    """Whisper initial_prompt 回聲（幻覺）偵測"""
+
+    PROMPT = "以下是一段會議記錄對話，請務必使用繁體中文（台灣）輸出。"
+
+    @pytest.mark.parametrize("text", [
+        "請務必使用繁體中文（台灣）輸出。",   # 實測原樣吐出
+        " 請務必使用繁體中文）輸出。",        # 實測漏字變體
+        "以下是一段會議記錄對話",
+    ])
+    def test_detects_echo(self, text):
+        from backend.core.audio_pipeline import is_prompt_echo
+        assert is_prompt_echo(text, self.PROMPT) is True
+
+    @pytest.mark.parametrize("text", [
+        "大家好﹐今天的會議討論第三季預算﹐請小明下周五前完成報告。",
+        "請大家使用中文發言",
+        "好的",   # 過短不判定
+        "記錄",   # 過短不判定
+    ])
+    def test_keeps_real_speech(self, text):
+        from backend.core.audio_pipeline import is_prompt_echo
+        assert is_prompt_echo(text, self.PROMPT) is False
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

@@ -1,0 +1,49 @@
+{
+  "experiment": "exp5_cpu_vs_gpu_latency",
+  "timestamp": "2026-04-15T21:26:25.211036",
+  "configs": [
+    {
+      "device": "cpu",
+      "compute_type": "int8",
+      "model": "small",
+      "load_time_sec": 1.74,
+      "ram_delta_mb": 462.8,
+      "vram_delta_mb": -49.0,
+      "benchmarks": {
+        "3.0s": {
+          "audio_duration_sec": 3.0,
+          "rounds": 10,
+          "avg_ms": 2567.8,
+          "std_ms": 58.5,
+          "min_ms": 2477.3,
+          "max_ms": 2631.6,
+          "p95_ms": 2631.6,
+          "rtf": 0.8559,
+          "sample_text": "字幕by索兰娅"
+        },
+        "5.0s": {
+          "audio_duration_sec": 5.0,
+          "rounds": 10,
+          "avg_ms": 2623.1,
+          "std_ms": 107.5,
+          "min_ms": 2450.8,
+          "max_ms": 2737.2,
+          "p95_ms": 2737.2,
+          "rtf": 0.5246,
+          "sample_text": "字幕by索兰娅"
+        },
+        "10.0s": {
+          "audio_duration_sec": 10.0,
+          "rounds": 10,
+          "avg_ms": 2525.0,
+          "std_ms": 357.4,
+          "min_ms": 1685.0,
+          "max_ms": 2776.6,
+          "p95_ms": 2776.6,
+          "rtf": 0.2525,
+          "sample_text": "字幕by索兰娅"
+        }
+      }
+    }
+  ]
+}

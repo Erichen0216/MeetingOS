@@ -1,0 +1,86 @@
+"""
+MeetingOS 系統設定
+從 .env 讀取，提供全域 Settings 物件
+"""
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# 專案根目錄
+PROJECT_ROOT = Path(__file__).parent.parent
+BACKEND_ROOT = Path(__file__).parent
+DATA_DIR = BACKEND_ROOT / "data"
+DATA_DIR.mkdir(exist_ok=True)
+
+
+def _env(key: str, default: str = "") -> str:
+    return os.environ.get(key, default)
+
+
+@dataclass
+class Settings:
+    # 部署模式
+    deploy_mode: str = field(default_factory=lambda: _env("DEPLOY_MODE", "standalone"))
+
+    # Whisper STT
+    whisper_model: str = field(default_factory=lambda: _env("WHISPER_MODEL", "large-v3"))
+    whisper_device: str = field(default_factory=lambda: _env("WHISPER_DEVICE", "cuda"))
+    whisper_compute_type: str = field(default_factory=lambda: _env("WHISPER_COMPUTE_TYPE", "int8_float16"))
+    whisper_language: str = field(default_factory=lambda: _env("WHISPER_LANGUAGE", "auto"))
+    whisper_initial_prompt: str = field(default_factory=lambda: _env("WHISPER_INITIAL_PROMPT", ""))
+
+    # 資料庫
+    db_url: str = field(default_factory=lambda: _env("DB_URL", f"sqlite:///{(DATA_DIR / 'meetings.db').as_posix()}"))
+
+    # API
+    api_host: str = field(default_factory=lambda: _env("API_HOST", "0.0.0.0"))
+    api_port: int = field(default_factory=lambda: int(_env("API_PORT", "8000")))
+
+    # LLM
+    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "extractive"))
+    llm_api_key: str = field(default_factory=lambda: _env("LLM_API_KEY", ""))
+    llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "gpt-4o-mini"))
+    llm_base_url: str = field(default_factory=lambda: _env("LLM_BASE_URL", ""))
+
+    # 即時糾錯
+    enable_correction: bool = field(
+        default_factory=lambda: _env("ENABLE_CORRECTION", "True").lower() in ["true", "1", "yes"]
+    )
+    correction_provider: str = field(default_factory=lambda: _env("CORRECTION_PROVIDER", "ollama"))
+    correction_model: str = field(default_factory=lambda: _env("CORRECTION_MODEL", "qwen3.5:4b"))
+
+    # 音訊參數
+    audio_sample_rate: int = 16000
+    audio_chunk_duration_sec: float = 3.0  # 備用固定切片（語意切片啟用時不使用）
+    vad_threshold: float = 0.5
+    # 語意切片參數
+    silence_threshold_sec: float = field(
+        default_factory=lambda: float(_env("SILENCE_THRESHOLD_SEC", "1.5"))
+    )  # 停頓多久算「這句話講完了」
+    max_chunk_duration_sec: float = field(
+        default_factory=lambda: float(_env("MAX_CHUNK_DURATION_SEC", "10.0"))
+    )  # 連續講話的最大累積長度
+
+    # 本機錄音裝置（APP 設定後儲存，/m start 也會用）
+    mic_device_index: int = field(
+        default_factory=lambda: int(_env("MIC_DEVICE_INDEX", "-1"))
+    )  # -1 = 自動選擇
+    loopback_device_index: int = field(
+        default_factory=lambda: int(_env("LOOPBACK_DEVICE_INDEX", "-1"))
+    )  # -1 = 自動選擇
+    my_speaker_name: str = field(
+        default_factory=lambda: _env("MY_SPEAKER_NAME", "我")
+    )
+
+
+def load_settings() -> Settings:
+    """載入設定（會嘗試讀取 .env）"""
+    env_path = BACKEND_ROOT / ".env"
+    if env_path.exists():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, _, value = line.partition("=")
+                os.environ[key.strip()] = value.strip()
+    return Settings()

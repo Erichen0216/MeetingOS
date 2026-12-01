@@ -1,0 +1,194 @@
+{
+  "model_size": "small",
+  "gpu_concurrency": 1,
+  "queue_limit": 10,
+  "duration_per_test_sec": 60.0,
+  "baseline_vram_mb": 814.0,
+  "model_vram_mb": 1461.0,
+  "tests": [
+    {
+      "n_speakers": 1,
+      "elapsed_sec": 60.0,
+      "total_submitted": 177,
+      "total_completed": 177,
+      "total_dropped": 0,
+      "drop_rate_pct": 0.0,
+      "total_errors": 0,
+      "vram_peak_mb": 1605.0,
+      "vram_delta_mb": 144.0,
+      "inference": {
+        "mean_ms": 32.4,
+        "median_ms": 14.4,
+        "p95_ms": 22.1,
+        "p99_ms": 466.9,
+        "max_ms": 1290.6
+      },
+      "wait": {
+        "mean_ms": 0.0,
+        "median_ms": 0.0,
+        "p95_ms": 0.0,
+        "max_ms": 0.2
+      },
+      "per_speaker": [
+        {
+          "id": 0,
+          "submitted": 177,
+          "completed": 177,
+          "dropped": 0,
+          "inf_mean_ms": 32.4,
+          "wait_mean_ms": 0.0
+        }
+      ]
+    },
+    {
+      "n_speakers": 2,
+      "elapsed_sec": 60.3,
+      "total_submitted": 366,
+      "total_completed": 366,
+      "total_dropped": 0,
+      "drop_rate_pct": 0.0,
+      "total_errors": 0,
+      "vram_peak_mb": 1770.0,
+      "vram_delta_mb": 309.0,
+      "inference": {
+        "mean_ms": 19.2,
+        "median_ms": 10.2,
+        "p95_ms": 18.5,
+        "p99_ms": 290.2,
+        "max_ms": 561.1
+      },
+      "wait": {
+        "mean_ms": 5.1,
+        "median_ms": 0.0,
+        "p95_ms": 6.2,
+        "max_ms": 507.0
+      },
+      "per_speaker": [
+        {
+          "id": 0,
+          "submitted": 183,
+          "completed": 183,
+          "dropped": 0,
+          "inf_mean_ms": 20.9,
+          "wait_mean_ms": 3.4
+        },
+        {
+          "id": 1,
+          "submitted": 183,
+          "completed": 183,
+          "dropped": 0,
+          "inf_mean_ms": 17.4,
+          "wait_mean_ms": 6.9
+        }
+      ]
+    },
+    {
+      "n_speakers": 3,
+      "elapsed_sec": 60.1,
+      "total_submitted": 548,
+      "total_completed": 548,
+      "total_dropped": 0,
+      "drop_rate_pct": 0.0,
+      "total_errors": 0,
+      "vram_peak_mb": 1690.0,
+      "vram_delta_mb": 229.0,
+      "inference": {
+        "mean_ms": 17.2,
+        "median_ms": 10.0,
+        "p95_ms": 16.6,
+        "p99_ms": 233.2,
+        "max_ms": 486.4
+      },
+      "wait": {
+        "mean_ms": 7.0,
+        "median_ms": 0.0,
+        "p95_ms": 7.1,
+        "max_ms": 464.8
+      },
+      "per_speaker": [
+        {
+          "id": 0,
+          "submitted": 183,
+          "completed": 183,
+          "dropped": 0,
+          "inf_mean_ms": 18.4,
+          "wait_mean_ms": 5.2
+        },
+        {
+          "id": 1,
+          "submitted": 182,
+          "completed": 182,
+          "dropped": 0,
+          "inf_mean_ms": 18.3,
+          "wait_mean_ms": 7.0
+        },
+        {
+          "id": 2,
+          "submitted": 183,
+          "completed": 183,
+          "dropped": 0,
+          "inf_mean_ms": 15.0,
+          "wait_mean_ms": 8.6
+        }
+      ]
+    },
+    {
+      "n_speakers": 4,
+      "elapsed_sec": 60.3,
+      "total_submitted": 713,
+      "total_completed": 713,
+      "total_dropped": 0,
+      "drop_rate_pct": 0.0,
+      "total_errors": 0,
+      "vram_peak_mb": 1742.0,
+      "vram_delta_mb": 281.0,
+      "inference": {
+        "mean_ms": 17.6,
+        "median_ms": 9.4,
+        "p95_ms": 17.0,
+        "p99_ms": 236.0,
+        "max_ms": 440.1
+      },
+      "wait": {
+        "mean_ms": 15.7,
+        "median_ms": 0.0,
+        "p95_ms": 11.9,
+        "max_ms": 871.2
+      },
+      "per_speaker": [
+        {
+          "id": 0,
+          "submitted": 179,
+          "completed": 179,
+          "dropped": 0,
+          "inf_mean_ms": 19.2,
+          "wait_mean_ms": 13.3
+        },
+        {
+          "id": 1,
+          "submitted": 178,
+          "completed": 178,
+          "dropped": 0,
+          "inf_mean_ms": 18.1,
+          "wait_mean_ms": 15.6
+        },
+        {
+          "id": 2,
+          "submitted": 178,
+          "completed": 178,
+          "dropped": 0,
+          "inf_mean_ms": 17.8,
+          "wait_mean_ms": 15.7
+        },
+        {
+          "id": 3,
+          "submitted": 178,
+          "completed": 178,
+          "dropped": 0,
+          "inf_mean_ms": 15.6,
+          "wait_mean_ms": 18.1
+        }
+      ]
+    }
+  ]
+}

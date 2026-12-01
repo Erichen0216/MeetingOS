@@ -1,0 +1,252 @@
+"""
+系統設定 API — 讀取/更新 MeetingOS 設定
+前端設定面板透過此 API 與 .env 互動
+"""
+
+import os
+import logging
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter
+from pydantic import BaseModel
+
+from backend.config import BACKEND_ROOT, DATA_DIR
+
+logger = logging.getLogger("meetingos.settings")
+
+router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+ENV_PATH = BACKEND_ROOT / ".env"
+
+
+# ── 數據模型 ──────────────────────────
+
+class SettingsResponse(BaseModel):
+    # 儲存路徑
+    recordings_dir: str
+    audio_dir: str
+    transcripts_dir: str
+
+    # LLM
+    llm_provider: str        # "extractive" | "openai" | "gemini" | "minimax"
+    llm_api_key: str         # 遮蔽後的 key
+    llm_model: str
+    llm_base_url: str
+
+    # Whisper
+    whisper_model: str
+    whisper_device: str      # "cpu" | "cuda"
+    whisper_compute_type: str  # "int8" | "float16" | "float32"
+    whisper_language: str
+
+    # 語意切片
+    silence_threshold_sec: float
+    max_chunk_duration_sec: float
+
+    # 即時糾錯
+    enable_correction: bool
+    correction_provider: str
+    correction_model: str
+
+
+    # 本機錄音
+    mic_device_index: int
+    loopback_device_index: int
+    my_speaker_name: str
+
+
+class SettingsUpdate(BaseModel):
+    # 儲存路徑
+    recordings_dir: Optional[str] = None
+    audio_dir: Optional[str] = None
+    transcripts_dir: Optional[str] = None
+
+    # LLM
+    llm_provider: Optional[str] = None
+    llm_api_key: Optional[str] = None
+    llm_model: Optional[str] = None
+    llm_base_url: Optional[str] = None
+
+    # Whisper
+    whisper_model: Optional[str] = None
+    whisper_device: Optional[str] = None
+    whisper_compute_type: Optional[str] = None
+    whisper_language: Optional[str] = None
+
+    # 語意切片
+    silence_threshold_sec: Optional[float] = None
+    max_chunk_duration_sec: Optional[float] = None
+
+    # 即時糾錯
+    enable_correction: Optional[bool] = None
+    correction_provider: Optional[str] = None
+    correction_model: Optional[str] = None
+
+
+    # 本機錄音
+    mic_device_index: Optional[int] = None
+    loopback_device_index: Optional[int] = None
+    my_speaker_name: Optional[str] = None
+
+
+# ── 工具函數 ──────────────────────────
+
+def _read_env() -> dict:
+    """讀取 .env 為 dict"""
+    env = {}
+    if ENV_PATH.exists():
+        for line in ENV_PATH.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#") and "=" in stripped:
+                key, _, value = stripped.partition("=")
+                env[key.strip()] = value.strip()
+    return env
+
+
+def _write_env(env: dict):
+    """將 dict 寫回 .env，保留註解和結構"""
+    lines = []
+    if ENV_PATH.exists():
+        existing = ENV_PATH.read_text(encoding="utf-8").splitlines()
+    else:
+        existing = []
+
+    written_keys = set()
+
+    for line in existing:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            key, _, _ = stripped.partition("=")
+            key = key.strip()
+            if key in env:
+                lines.append(f"{key}={env[key]}")
+                written_keys.add(key)
+            else:
+                lines.append(line)
+        else:
+            lines.append(line)
+
+    # 新增的 key
+    for key, value in env.items():
+        if key not in written_keys:
+            lines.append(f"{key}={value}")
+
+    ENV_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _mask_key(key: str) -> str:
+    """遮蔽 API key，只顯示前 4 + 後 4 碼"""
+    if not key or len(key) < 12:
+        return key
+    return key[:4] + "****" + key[-4:]
+
+
+# ── API 端點 ──────────────────────────
+
+@router.get("", response_model=SettingsResponse)
+async def get_settings():
+    """取得目前設定"""
+    env = _read_env()
+
+    return SettingsResponse(
+        recordings_dir=env.get("RECORDINGS_DIR", str(DATA_DIR / "recordings")),
+        audio_dir=env.get("AUDIO_DIR", str(DATA_DIR / "audio")),
+        transcripts_dir=env.get("TRANSCRIPTS_DIR", str(DATA_DIR / "transcripts")),
+
+        llm_provider=env.get("LLM_PROVIDER", "extractive"),
+        llm_api_key=_mask_key(env.get("LLM_API_KEY", "")),
+        llm_model=env.get("LLM_MODEL", "gpt-4o-mini"),
+        llm_base_url=env.get("LLM_BASE_URL", ""),
+
+        whisper_model=env.get("WHISPER_MODEL", "small"),
+        whisper_device=env.get("WHISPER_DEVICE", "cpu"),
+        whisper_compute_type=env.get("WHISPER_COMPUTE_TYPE", "int8"),
+        whisper_language=env.get("WHISPER_LANGUAGE", "zh"),
+
+        silence_threshold_sec=float(env.get("SILENCE_THRESHOLD_SEC", "1.5")),
+        max_chunk_duration_sec=float(env.get("MAX_CHUNK_DURATION_SEC", "10.0")),
+
+        enable_correction=env.get("ENABLE_CORRECTION", "True").lower() in ["true", "1", "yes"],
+        correction_provider=env.get("CORRECTION_PROVIDER", "ollama"),
+        correction_model=env.get("CORRECTION_MODEL", "qwen3.5:4b"),
+
+
+        mic_device_index=int(env.get("MIC_DEVICE_INDEX", "-1")),
+        loopback_device_index=int(env.get("LOOPBACK_DEVICE_INDEX", "-1")),
+        my_speaker_name=env.get("MY_SPEAKER_NAME", "我"),
+    )
+
+
+@router.put("")
+async def update_settings(update: SettingsUpdate):
+    """更新設定（寫入 .env）"""
+    env = _read_env()
+    changes = []
+
+    mapping = {
+        "recordings_dir": "RECORDINGS_DIR",
+        "audio_dir": "AUDIO_DIR",
+        "transcripts_dir": "TRANSCRIPTS_DIR",
+        "llm_provider": "LLM_PROVIDER",
+        "llm_api_key": "LLM_API_KEY",
+        "llm_model": "LLM_MODEL",
+        "llm_base_url": "LLM_BASE_URL",
+        "whisper_model": "WHISPER_MODEL",
+        "whisper_device": "WHISPER_DEVICE",
+        "whisper_compute_type": "WHISPER_COMPUTE_TYPE",
+        "whisper_language": "WHISPER_LANGUAGE",
+        "silence_threshold_sec": "SILENCE_THRESHOLD_SEC",
+        "max_chunk_duration_sec": "MAX_CHUNK_DURATION_SEC",
+
+        "enable_correction": "ENABLE_CORRECTION",
+        "correction_provider": "CORRECTION_PROVIDER",
+        "correction_model": "CORRECTION_MODEL",
+
+        "mic_device_index": "MIC_DEVICE_INDEX",
+        "loopback_device_index": "LOOPBACK_DEVICE_INDEX",
+        "my_speaker_name": "MY_SPEAKER_NAME",
+    }
+
+    for field_name, env_key in mapping.items():
+        value = getattr(update, field_name, None)
+        if value is not None:
+            # 跳過遮蔽的 key（未修改）
+            if field_name == "llm_api_key" and "****" in str(value):
+                continue
+            str_value = str(value)
+            if env.get(env_key) != str_value:
+                env[env_key] = str_value
+                os.environ[env_key] = str_value
+                changes.append(env_key)
+
+    if changes:
+        _write_env(env)
+        logger.info(f"Settings updated: {', '.join(changes)}")
+
+    return {
+        "status": "ok",
+        "changed": changes,
+        "message": f"已更新 {len(changes)} 項設定" if changes else "沒有變更",
+        "restart_required": any(k in changes for k in [
+            "WHISPER_MODEL", "WHISPER_DEVICE", "WHISPER_COMPUTE_TYPE",
+        ]),
+    }
+
+import httpx
+from fastapi import HTTPException
+
+@router.get("/openrouter/models")
+async def get_openrouter_models():
+    """代理取得 OpenRouter 模型列表"""
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.get("https://openrouter.ai/api/v1/models", timeout=10.0)
+            resp.raise_for_status()
+            data = resp.json()
+            # 簡化回傳資料，只取需要的 id 和 name
+            models = [{"id": m["id"], "name": m.get("name", m["id"])} for m in data.get("data", [])]
+            return {"models": models}
+    except Exception as e:
+        logger.error(f"Failed to fetch OpenRouter models: {e}")
+        raise HTTPException(status_code=500, detail="無法取得 OpenRouter 模型列表")
