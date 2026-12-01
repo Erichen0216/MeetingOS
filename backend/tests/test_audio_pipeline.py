@@ -188,3 +188,76 @@ class TestPipelineMeetingTime:
             p.resume(); p.resume()
         clock["t"] = 1060.0
         assert p.elapsed() == 20.0                  # 60 秒 - 暫停 10 - 暫停 30
+
+
+class TestPipelineStopDrain:
+    """停止錄音時不可遺失佇列中的最後片段"""
+
+    def _pipeline(self, results):
+        import time as _time
+        from backend.config import Settings
+        from backend.core.audio_pipeline import AudioPipeline
+
+        async def on_transcript(r):
+            results.append(r.text)
+
+        p = AudioPipeline(Settings(whisper_device="cpu"), on_transcript=on_transcript)
+        p.transcriber.load = lambda: None
+
+        def fake_transcribe(audio):
+            _time.sleep(0.05)                      # 模擬推論耗時
+            return (f"第{int(audio[0] * 10)}段", -0.1, "zh")
+
+        p.transcriber.transcribe = fake_transcribe
+        p.quality_guard.is_silent = lambda a: False
+        p.quality_guard.check = lambda *a, **k: {"passed": True, "issues": [], "text": ""}
+        return p
+
+    @staticmethod
+    def _chunk(n):
+        return np.full(16000, n / 10, dtype=np.float32)
+
+    def test_stop_drains_queued_chunks(self):
+        import asyncio
+
+        async def run():
+            results = []
+            p = self._pipeline(results)
+            p.start(asyncio.get_running_loop())
+            for n in (1, 2, 3):                     # 停止前一刻才送進佇列的片段
+                p.push_chunk(self._chunk(n), "local_system", "系統音訊")
+            await p.stop(drain=True)
+            return results
+
+        assert asyncio.run(run()) == ["第1段", "第2段", "第3段"]
+
+    def test_shutdown_does_not_wait(self):
+        import asyncio
+
+        async def run():
+            results = []
+            p = self._pipeline(results)
+            p.start(asyncio.get_running_loop())
+            for n in (1, 2, 3):
+                p.push_chunk(self._chunk(n), "local_system", "系統音訊")
+            await p.stop(drain=False)
+            return results
+
+        assert len(asyncio.run(run())) < 3
+
+    def test_new_session_does_not_inherit_old_chunks(self):
+        import asyncio
+
+        async def run():
+            results = []
+            p = self._pipeline(results)
+            p.start(asyncio.get_running_loop())
+            p.push_chunk(self._chunk(9), "local_system", "系統音訊")
+            await p.stop(drain=False)               # 上一場留下未處理的片段
+            results.clear()
+            p.start(asyncio.get_running_loop())
+            p.push_chunk(self._chunk(1), "local_system", "系統音訊")
+            await p.stop(drain=True)
+            return results
+
+        assert asyncio.run(run()) == ["第1段"]

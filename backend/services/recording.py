@@ -153,18 +153,20 @@ def init_pipeline():
 async def shutdown_pipeline():
     """App 關閉時停止 Audio Pipeline"""
     if audio_pipeline:
-        await audio_pipeline.stop()
+        await audio_pipeline.stop(drain=False)  # 關閉程式：不等待剩餘轉錄
 
 
 # ── 錄音控制 ──────────────────────────
 
-# 防止「載入模型中」時重複按開始，建立兩場會議
-_start_lock = asyncio.Lock()
+# 開始 / 停止互斥：
+# - 防止「載入模型中」時重複按開始，建立兩場會議
+# - 停止時要等最後一段語音轉錄完（數秒），期間若又按開始，新的一場必須等上一場收尾完成
+_session_lock = asyncio.Lock()
 
 
 async def start_local_recording(body: dict = None) -> dict:
     """開始本機雙軌錄音"""
-    async with _start_lock:
+    async with _session_lock:
         return await _start_local_recording(body)
 
 
@@ -232,7 +234,7 @@ async def _start_local_recording(body: dict = None) -> dict:
     if not opened["mic"] and not opened["loopback"]:
         local_audio.stop()
         local_audio = None
-        await audio_pipeline.stop()
+        await audio_pipeline.stop(drain=False)  # 開始失敗：沒有要處理的片段
         session = get_session()
         try:
             meeting = session.get(Meeting, current_meeting_id)
@@ -312,7 +314,12 @@ async def resume_local_recording() -> dict:
 
 
 async def stop_local_recording() -> dict:
-    """停止本機錄音"""
+    """停止本機錄音（會等最後一段語音轉錄完才回應）"""
+    async with _session_lock:
+        return await _stop_local_recording()
+
+
+async def _stop_local_recording() -> dict:
     global local_audio, current_meeting_id
 
     if not local_audio or not local_audio.is_running:
@@ -325,7 +332,7 @@ async def stop_local_recording() -> dict:
     active_sec = audio_pipeline.elapsed() if audio_pipeline else None
 
     if audio_pipeline:
-        await audio_pipeline.stop()
+        await audio_pipeline.stop(drain=True)  # 先轉錄完最後一段語音再停止
 
     # 更新會議狀態
     if current_meeting_id:

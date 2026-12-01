@@ -129,7 +129,7 @@ python -m backend.main
 - FR-1.2a 設定的裝置 index 已失效時改用預設裝置；兩軌都無法開啟時回傳 `ok: false` 並撤銷該筆會議，不得假裝錄音中。
 - FR-1.2b 首次錄音載入 Whisper 期間，後端其他 API 與 WebSocket 仍須正常回應。
 - FR-1.3 兩軌各自依停頓斷句，轉為 16 kHz mono；RMS 過低的片段直接丟棄。
-- FR-1.4 停止錄音時等待收音執行緒結束、送出剩餘緩衝，將會議狀態設為 `completed` 並記錄 `stopped_at` 與 `duration_sec`（`POST /api/local-recording/stop`）。
+- FR-1.4 停止錄音時等待收音執行緒結束、送出剩餘緩衝，並等最後一段語音轉錄完（最多 60 秒）才回應，將會議狀態設為 `completed` 並記錄 `stopped_at` 與 `duration_sec`（`POST /api/local-recording/stop`）。
 - FR-1.5 同一時間只允許一場錄音（含「載入模型中」重複按開始）。
 - FR-1.6 暫停 / 繼續（`POST /api/local-recording/pause`、`/resume`）：暫停前已收到的語音先送出轉錄，暫停期間的聲音不收錄；會議狀態改為 `paused` 並廣播 `meeting_pause` / `meeting_resume`；`/api/status` 回報 `recording_state`（idle / recording / paused）。
 - FR-1.7 會議時間軸不含暫停期間：逐字稿時間戳與 `duration_sec` 皆扣除暫停時間，與前端計時器一致。
@@ -207,10 +207,10 @@ python -m backend.main
 4. 使用喇叭（非耳機）時，麥克風會再次收到遠端與會者的聲音，產生歸在「我」名下的重複 / 錯誤段落。
 5. `POST /api/chat` 在 async handler 內同步執行 RAG 檢索；後端啟動後第一次問答會同步載入 embedding 模型（數秒），期間後端無回應。
 6. `ENABLE_CORRECTION=True` 但 Ollama 未啟動時，每個段落都會重試 2 次後記錄錯誤（不影響轉錄，但產生大量 log 與延遲的背景任務）。
-7. 停止錄音時最後一句可能遺失（由程式碼推論，未實測）：`stop()` 先把剩餘聲音送進轉錄佇列，但緊接著取消轉錄 worker，佇列中與轉錄中的片段可能都不會被處理。
-8. Whisper 常以沒有對應右括號的全形「（」代替逗號（例：「第三段（暫停結束之後繼續討論」）。
+7. Whisper 常以沒有對應右括號的全形「（」代替逗號（例：「第三段（暫停結束之後繼續討論」）。
 
 ### 7.1a 已修正（2026-12-01，詳見 `.claude/REPORT-2026-12-01-runtime-fixes.md`）
+- 停止錄音時最後一句遺失（實測重現）：收音停止時送出的最後片段，轉錄 worker 隨即被取消而未處理。改為先轉錄完佇列再停止；前端改為等停止完成才匯出；每場重建轉錄佇列，避免上一場殘留片段混入下一場；開始 / 停止互斥。
 - 時區：DB 存 UTC 但輸出未標時區，前端把 16:40 的會議顯示成 08:40；匯出檔頭與檔名、前端錄影預設檔名皆為 UTC。改為 API / JSON 輸出加 `+00:00`，匯出檔與檔名用本機時間（`backend/core/timeutil.py`）。
 - 前端「暫停」只改畫面、後端照常收錄；新增後端暫停 / 繼續，時間軸扣除暫停期間。
 - 前端開始錄製時計時器被啟動兩次（兩倍速、停止後仍在跑）；在暫停狀態下停止，下次錄製按鈕仍顯示「繼續」。
