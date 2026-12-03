@@ -24,8 +24,9 @@ class Settings:
     deploy_mode: str = field(default_factory=lambda: _env("DEPLOY_MODE", "standalone"))
 
     # Whisper STT
-    # 預設值與 backend/.env.example 一致；small 在 6 GB 顯示卡上約佔 0.6 GB，沒有 NVIDIA 顯示卡時自動改用 CPU
-    whisper_model: str = field(default_factory=lambda: _env("WHISPER_MODEL", "small"))
+    # 預設值與 backend/.env.example 一致。breeze-asr-25 = 台灣華語 / 中英夾雜微調的 large 模型
+    # （見 audio_pipeline.MODEL_ALIASES），需要 NVIDIA 顯示卡；沒有時自動改用 CPU + small
+    whisper_model: str = field(default_factory=lambda: _env("WHISPER_MODEL", "breeze-asr-25"))
     whisper_device: str = field(default_factory=lambda: _env("WHISPER_DEVICE", "cuda"))
     whisper_compute_type: str = field(default_factory=lambda: _env("WHISPER_COMPUTE_TYPE", "int8_float16"))
     whisper_language: str = field(default_factory=lambda: _env("WHISPER_LANGUAGE", "auto"))
@@ -61,7 +62,7 @@ class Settings:
         default_factory=lambda: float(_env("SILENCE_THRESHOLD_SEC", "1.5"))
     )  # 停頓多久算「這句話講完了」
     max_chunk_duration_sec: float = field(
-        default_factory=lambda: float(_env("MAX_CHUNK_DURATION_SEC", "10.0"))
+        default_factory=lambda: float(_env("MAX_CHUNK_DURATION_SEC", "15.0"))
     )  # 連續講話的最大累積長度
 
     # 本機錄音裝置（APP 設定後儲存，/m start 也會用）

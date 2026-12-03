@@ -113,7 +113,7 @@ class TestAudioPipelineConfig:
     def test_config_loads(self):
         from backend.config import Settings
         s = Settings()
-        assert s.whisper_model == "small"
+        assert s.whisper_model == "breeze-asr-25"
         assert s.audio_sample_rate == 16000
         assert s.audio_chunk_duration_sec == 3.0
 

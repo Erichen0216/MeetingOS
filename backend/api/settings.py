@@ -40,6 +40,7 @@ class SettingsResponse(BaseModel):
     whisper_device: str      # "cpu" | "cuda"
     whisper_compute_type: str  # "int8" | "float16" | "float32"
     whisper_language: str
+    whisper_initial_prompt: str  # 專有名詞提示（例：ChatGPT、自然語言處理）
 
     # 語意切片
     silence_threshold_sec: float
@@ -77,6 +78,7 @@ class SettingsUpdate(BaseModel):
     whisper_device: Optional[str] = None
     whisper_compute_type: Optional[str] = None
     whisper_language: Optional[str] = None
+    whisper_initial_prompt: Optional[str] = None
 
     # 語意切片
     silence_threshold_sec: Optional[float] = None
@@ -173,6 +175,7 @@ async def get_settings():
         whisper_device=s.whisper_device,
         whisper_compute_type=s.whisper_compute_type,
         whisper_language=s.whisper_language,
+        whisper_initial_prompt=s.whisper_initial_prompt,
 
         silence_threshold_sec=s.silence_threshold_sec,
         max_chunk_duration_sec=s.max_chunk_duration_sec,
@@ -207,6 +210,7 @@ async def update_settings(update: SettingsUpdate):
         "whisper_device": "WHISPER_DEVICE",
         "whisper_compute_type": "WHISPER_COMPUTE_TYPE",
         "whisper_language": "WHISPER_LANGUAGE",
+        "whisper_initial_prompt": "WHISPER_INITIAL_PROMPT",
         "silence_threshold_sec": "SILENCE_THRESHOLD_SEC",
         "max_chunk_duration_sec": "MAX_CHUNK_DURATION_SEC",
 
