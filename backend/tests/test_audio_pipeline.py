@@ -42,6 +42,16 @@ class TestSTTQualityGuard:
         audio = np.array([], dtype=np.float32)
         assert self.guard.is_silent(audio) is True
 
+    def test_quiet_speech_is_not_silent(self):
+        """小聲的語音（實測 TTS 經喇叭回錄 rms≈0.0048）不可在轉錄前被丟棄"""
+        audio = self._make_audio(amplitude=0.0048 * np.sqrt(2))   # 正弦波 rms = 振幅 / √2
+        assert self.guard.is_silent(audio) is False
+
+    def test_capture_and_pipeline_share_silence_threshold(self):
+        """收音端送出的片段，轉錄端不可再以較嚴格的門檻判為靜音"""
+        from backend.core.local_audio import LocalAudioCapture
+        assert LocalAudioCapture.SILENCE_RMS == self.guard.MIN_INPUT_ENERGY
+
     # ── 幻覺偵測 ──────────────────────────
 
     def test_no_hallucination_on_normal_text(self):

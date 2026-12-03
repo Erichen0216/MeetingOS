@@ -320,6 +320,8 @@ class AudioPipeline:
 
             # 靜音過濾
             if self.quality_guard.is_silent(audio):
+                logger.info(f"Silent chunk dropped before transcription "
+                            f"({len(audio) / 16000:.1f}s, {speaker_name})")
                 continue
 
             # 轉錄（在 executor 中執行，避免阻塞事件迴圈）
