@@ -33,7 +33,7 @@ def test_local_secret_values(tmp_path):
     env = tmp_path / ".env"
     env.write_text("LLM_API_KEY=abcd1234efgh5678\nLLM_MODEL=MiniMax-M2.7\nSHORT_TOKEN=abc\n# X_KEY=commented\n",
                    encoding="utf-8")
-    assert guard.local_secret_values(env) == {"LLM_API_KEY": "abcd1234efgh5678"}
+    assert guard.local_secret_values(env) == {"LLM_API_KEY": "abcd1234efgh5678"}  # pragma: allowlist secret
 
 
 def test_content_with_local_secret_value():
@@ -53,7 +53,7 @@ def test_content_secret_patterns(line):
 
 def test_allowlist_mark_and_plain_text():
     assert guard.check_content("a.py", 'k = "sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"  # pragma: allowlist secret', {}, []) == []
-    assert guard.check_content("a.py", '"llm_api_key": "LLM_API_KEY"', {}, []) == []
+    assert guard.check_content("a.py", '"llm_api_key": "LLM_API_KEY"', {}, []) == []  # pragma: allowlist secret
 
 
 def test_personal_email():

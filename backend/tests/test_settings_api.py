@@ -66,9 +66,9 @@ def test_first_run_save_marks_setup_completed(isolated):
     d = client.get("/api/settings").json()
     assert d["setup_completed"] is True
     assert d["llm_api_key_set"] is True
-    assert d["llm_api_key"] == "test****7890"            # 前端只看到遮蔽值
+    assert d["llm_api_key"] == "test****7890"            # 前端只看到遮蔽值  # pragma: allowlist secret
     text = env_file.read_text(encoding="utf-8")
-    assert "LLM_API_KEY=test-key-1234567890\n" in text    # 換行與空白已去除，不會插入額外的設定行
+    assert "LLM_API_KEY=test-key-1234567890\n" in text    # 換行與空白已去除，不會插入額外的設定行  # pragma: allowlist secret
 
 
 def test_skip_only_marks_setup_completed(isolated):
@@ -89,6 +89,6 @@ def test_newline_cannot_inject_env_line(isolated):
 
 def test_masked_key_is_not_written_back(isolated):
     client, env_file = isolated
-    client.put("/api/settings", json={"llm_api_key": "real-key-abcdefgh1234"})
-    client.put("/api/settings", json={"llm_api_key": "real****1234"})   # 前端原樣送回遮蔽值
-    assert "LLM_API_KEY=real-key-abcdefgh1234" in env_file.read_text(encoding="utf-8")
+    client.put("/api/settings", json={"llm_api_key": "real-key-abcdefgh1234"})  # pragma: allowlist secret
+    client.put("/api/settings", json={"llm_api_key": "real****1234"})   # 前端原樣送回遮蔽值  # pragma: allowlist secret
+    assert "LLM_API_KEY=real-key-abcdefgh1234" in env_file.read_text(encoding="utf-8")  # pragma: allowlist secret
