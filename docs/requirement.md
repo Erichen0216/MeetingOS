@@ -92,6 +92,7 @@ python -m backend.main
 | `python scripts/list_devices.py` | 列出音訊裝置 index，填入 `MIC_DEVICE_INDEX` / `LOOPBACK_DEVICE_INDEX` |
 | `node scripts/dev/check_ui_syntax.js` | 檢查 `frontend/index.html` 內 JS 語法 |
 | `pytest backend/tests` | 執行測試（需先 `pip install -r backend/requirements-dev.txt`） |
+| `git config core.hooksPath scripts/git-hooks` | 啟用提交前個資 / 金鑰檢查（每個複本做一次）；擋下 `.env`、會議資料、金鑰實際值、個人 email |
 
 ---
 
@@ -192,7 +193,7 @@ python -m backend.main
 | NFR-1 | 隱私 | 原始音訊不離開本機 | ✅ STT 全在本機 |
 | NFR-2 | 隱私 | 逐字稿文字送往外部服務需由使用者明確選擇 | ⚠️ 選擇 openrouter / openai_compatible 後，摘要與問答會把逐字稿內容送到該服務 |
 | NFR-3 | 安全 | 服務僅供本機存取，拒絕其他網站的請求 | ✅ 跨站 HTTP / WebSocket 一律拒絕；`app.py` 綁 127.0.0.1。⚠️ 直接執行 `backend.main` 時依 `API_HOST`（預設 0.0.0.0）對區網開放，且 API 無認證 |
-| NFR-4 | 機密 | API Key 不進版控、不出現在前端 | ✅ `.env` 已列入 `.gitignore`；前端只拿到遮蔽值 |
+| NFR-4 | 機密 | API Key 與個資不進版控、不出現在前端 | ✅ `.gitignore` 排除 `.env` 與 `backend/data/`；提交前 git hook 與 CI 以 `scripts/dev/check_private_files.py` 檢查檔案、金鑰值與個人 email；前端只拿到遮蔽值 |
 | NFR-5 | 延遲 | 單段轉錄推論在 GPU small 模型下 < 1 秒 | ✅ 實測平均 ~310 ms |
 | NFR-6 | 穩定 | 長時間錄音不洩漏 VRAM | ✅ small 模型 2 分鐘連續推論 VRAM 無成長（exp1 / exp4） |
 | NFR-7 | 容錯 | RAG 索引、糾錯、LLM 失敗不中斷轉錄 | ✅ 皆為 non-fatal |

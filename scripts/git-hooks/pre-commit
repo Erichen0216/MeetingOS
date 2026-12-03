@@ -1,0 +1,12 @@
+#!/bin/sh
+# 提交前個資 / 金鑰檢查。啟用方式（每個複本做一次）：
+#   git config core.hooksPath scripts/git-hooks
+ROOT="$(git rev-parse --show-toplevel)"
+if [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
+  PY="$ROOT/.venv/Scripts/python.exe"
+elif [ -x "$ROOT/.venv/bin/python" ]; then
+  PY="$ROOT/.venv/bin/python"
+else
+  PY="python"
+fi
+PYTHONIOENCODING=utf-8 "$PY" "$ROOT/scripts/dev/check_private_files.py" --staged

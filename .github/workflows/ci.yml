@@ -65,7 +65,7 @@ jobs:
               pytest backend/tests/test_llm.py backend/tests/test_zh_text.py -v --tb=short --cov=backend.core.llm --cov=backend.core.zh_text --cov-report=html
               ;;
             log-sanitizer)
-              pytest backend/tests/test_log_sanitizer.py backend/tests/test_no_content_logging.py -v --tb=short
+              pytest backend/tests/test_log_sanitizer.py backend/tests/test_no_content_logging.py backend/tests/test_private_files_guard.py -v --tb=short
               ;;
             security)
               pytest backend/tests/test_security.py -v --tb=short --cov=backend.core.safe_path --cov=backend.api.origin_guard --cov-report=html
@@ -121,6 +121,10 @@ jobs:
           else:
               print('✅ 未發現硬編碼秘密')
           "
+
+      # ── 1b. 不該進版控的檔案 / 本機金鑰值 / 常見金鑰格式（與本機 git hook 同一支腳本）
+      - name: "Scan: Private files & key formats"
+        run: python scripts/dev/check_private_files.py --all
 
       # ── 2. 原始碼 PII 模式掃描 ───────────────────────────
       - name: "Scan: PII patterns in source"
