@@ -5,6 +5,7 @@ MeetingOS RAG 引擎 — 基於 ChromaDB 的向量檢索
 """
 
 import logging
+import threading
 from pathlib import Path
 from typing import List, Optional
 
@@ -39,19 +40,28 @@ def _get_client():
     return _client
 
 
+_init_lock = threading.Lock()
+
+
 def _get_collection():
-    """取得或建立 transcript segments collection"""
+    """取得或建立 transcript segments collection
+
+    問答（執行緒池）與錄音索引（rag-index 執行緒）可能同時第一次呼叫；
+    以鎖確保 embedding 模型只載入一次（載入約需數秒到 20 秒）。
+    """
     global _collection
     if _collection is None:
-        client = _get_client()
-        ef = embedding_functions.SentenceTransformerEmbeddingFunction(
-            model_name=EMBEDDING_MODEL,
-        )
-        _collection = client.get_or_create_collection(
-            name="transcript_segments_e5",
-            embedding_function=ef,
-            metadata={"hnsw:space": "cosine"},
-        )
+        with _init_lock:
+            if _collection is None:
+                client = _get_client()
+                ef = embedding_functions.SentenceTransformerEmbeddingFunction(
+                    model_name=EMBEDDING_MODEL,
+                )
+                _collection = client.get_or_create_collection(
+                    name="transcript_segments_e5",
+                    embedding_function=ef,
+                    metadata={"hnsw:space": "cosine"},
+                )
     return _collection
 
 

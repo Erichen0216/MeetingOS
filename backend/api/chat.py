@@ -7,6 +7,7 @@ import logging
 from typing import List, Dict, Optional
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from pydantic import BaseModel
 
 from backend.core.llm import chat_with_context, stream_chat_with_context
@@ -49,11 +50,12 @@ async def chat_endpoint(req: ChatRequest):
     if not meeting_ids or meeting_ids == ["ALL"]:
         meeting_ids = None
 
-    # RAG 檢索
+    # 檢索與 LLM 呼叫都是同步且耗時的工作（第一次會載入 embedding 模型，實測約 20 秒），
+    # 一律放到執行緒執行；在事件迴圈裡直接呼叫會讓整個後端（含即時逐字稿推送）停止回應
     sources = []
     if req.use_rag:
-        context_text = build_rag_context(user_query, meeting_ids, n_results=20)
-        raw = query_segments(user_query, meeting_ids, n_results=5)
+        context_text = await run_in_threadpool(build_rag_context, user_query, meeting_ids, 20)
+        raw = await run_in_threadpool(query_segments, user_query, meeting_ids, 5)
         sources = [
             {
                 "speaker": r["speaker_name"],
@@ -65,7 +67,7 @@ async def chat_endpoint(req: ChatRequest):
             for r in raw
         ]
     else:
-        context_text = _get_full_text(meeting_ids)
+        context_text = await run_in_threadpool(_get_full_text, meeting_ids)
 
     # Streaming
     if req.stream:
@@ -80,7 +82,7 @@ async def chat_endpoint(req: ChatRequest):
         )
 
     # 非串流
-    ai_reply = chat_with_context(req.messages, context_text)
+    ai_reply = await run_in_threadpool(chat_with_context, req.messages, context_text)
     return {
         "reply": ai_reply,
         "sources": sources,
@@ -96,7 +98,8 @@ async def _sse_generator(messages, context_text, sources, rag_used):
     # 逐 chunk 送 LLM 回覆
     full_reply = ""
     try:
-        for chunk in stream_chat_with_context(messages, context_text):
+        # 同步的串流產生器（逐段等待 LLM 回應）在執行緒中迭代，不阻塞事件迴圈
+        async for chunk in iterate_in_threadpool(stream_chat_with_context(messages, context_text)):
             full_reply += chunk
             yield f"data: {json.dumps({'type': 'chunk', 'content': chunk}, ensure_ascii=False)}\n\n"
     except Exception as e:
@@ -163,20 +166,20 @@ async def list_meetings_for_chat():
 # ── RAG 管理 API ──
 
 @router.post("/index/{meeting_id}")
-async def index_meeting_endpoint(meeting_id: str):
+def index_meeting_endpoint(meeting_id: str):
     """手動觸發某個 meeting 的 RAG 索引"""
     count = index_meeting(meeting_id)
     return {"status": "ok", "indexed": count, "meeting_id": meeting_id}
 
 
 @router.post("/reindex")
-async def reindex_all_endpoint():
+def reindex_all_endpoint():
     """重新索引所有 meetings"""
     total = reindex_all()
     return {"status": "ok", "total_indexed": total}
 
 
 @router.get("/stats")
-async def rag_stats():
+def rag_stats():
     """RAG 統計"""
     return get_stats()

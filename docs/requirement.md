@@ -209,9 +209,9 @@ python -m backend.main
 ### 7.1 已知缺陷（待修）
 1. 麥克風與系統音訊共用單一轉錄 worker，雙方同時說話時延遲累加。
 2. 使用喇叭（非耳機）時，麥克風會再次收到遠端與會者的聲音，產生歸在「我」名下的重複 / 錯誤段落。
-3. `POST /api/chat` 在 async handler 內同步執行 RAG 檢索；後端啟動後第一次問答會同步載入 embedding 模型（數秒），期間後端無回應。
 
 ### 7.1a 已修正（2026-12-01，詳見 `.claude/REPORT-2026-12-01-runtime-fixes.md`）
+- 問答阻塞整個後端（實測第一次問答期間其他請求等待 20.9 秒，含即時逐字稿推送）：檢索、LLM 呼叫、串流迭代改在執行緒執行（修正後最長等待 0.42 秒）；embedding 模型初始化加鎖，避免問答與錄音索引同時載入兩次。
 - 設定面板顯示的預設值與程式實際使用的不一致（顯示 small / cpu / int8 / zh，實際 large-v3 / cuda / int8_float16 / auto）。改為一律讀取 `config.Settings`；預設 Whisper 模型改為 small；cuda 失敗時自動改用 CPU。
 - 【安全】下載端點路徑跳脫（實測）：`GET /api/meetings/{id}/download/..%5C..%5C.env` 可讀到 `backend/.env`（含 API 金鑰）。所有下載 / 刪除端點改為只接受資料夾內的單一檔名（`backend/core/safe_path.py`）。
 - 【安全】CORS 為 `*`：瀏覽器中任何網頁都能讀取本服務的會議資料、發出開始錄音等請求；WebSocket 不受 CORS 限制，任何網頁都能接收即時逐字稿。改為同源檢查中介層（`backend/api/origin_guard.py`），HTTP 與 WebSocket 的跨站請求一律 403。
