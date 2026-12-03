@@ -82,7 +82,8 @@ async def on_transcript(result: TranscriptResult):
     # 即時 RAG 索引（背景，不阻塞廣播與事件迴圈）
     asyncio.create_task(_index_segment_async(segment))
 
-    if getattr(settings, "enable_correction", False):
+    # 每次讀取最新設定：在設定視窗開啟 / 關閉 AI 校正後立即生效，不必重啟
+    if load_settings().enable_correction:
         asyncio.create_task(_async_correct_transcript(seg_id, current_meeting_id, result.text))
 
 

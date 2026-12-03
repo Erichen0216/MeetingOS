@@ -2202,7 +2202,130 @@ document.addEventListener('keydown', e => {
 
   // WebSocket — 嘗試連接後端
   connectWebSocket();
+
+  // 第一次開啟：詢問是否啟用 AI 問答（API 金鑰）與 AI 即時校正
+  checkFirstRunSetup();
 })();
+
+// ── 第一次開啟的設定視窗 ─────────────────────
+// 兩項 AI 功能預設都關閉；使用者按「儲存」或「略過」後寫入 SETUP_COMPLETED，之後不再出現。
+async function checkFirstRunSetup() {
+  try {
+    const r = await fetch('/api/settings');
+    if (!r.ok) return;
+    const s = await r.json();
+    if (!s.setup_completed) showSetupWizard(s);
+  } catch (e) {
+    // 後端尚未就緒時不打擾使用者，下次開啟再詢問
+  }
+}
+
+function showSetupWizard(s) {
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.id = 'setupWizard';
+  overlay.innerHTML = `
+    <div class="modal-box" style="width:480px;max-height:88vh;overflow-y:auto">
+      <div class="modal-title">👋 歡迎使用 MeetingOS</div>
+      <div class="modal-hint" style="margin-bottom:14px">
+        錄音與逐字稿完全在本機處理。以下兩項 AI 功能都是選用的、預設關閉，之後隨時可以在「設定」中調整。
+      </div>
+
+      <div style="font-size:13px;font-weight:600;color:var(--text-primary);margin-bottom:4px">🤖 AI 問答與會議摘要</div>
+      <div class="modal-hint" style="margin-bottom:8px">
+        需要雲端 AI 服務的 API 金鑰。啟用後，問答與摘要會把<b>逐字稿內容傳送到你選擇的服務</b>。
+        選「不使用」時，摘要改用本機的關鍵字擷取。
+      </div>
+      <select class="modal-input" id="setupProvider">
+        <option value="extractive">不使用（只用本機功能）</option>
+        <option value="openrouter">OpenRouter</option>
+        <option value="openai_compatible">OpenAI 相容服務（MiniMax、Groq 等）</option>
+      </select>
+      <div id="setupLlmFields" style="display:none">
+        <input class="modal-input" id="setupApiKey" type="password" autocomplete="off">
+        <input class="modal-input" id="setupModel" type="text" placeholder="模型名稱">
+        <input class="modal-input" id="setupBaseUrl" type="text" placeholder="服務網址，例：https://api.minimax.io/v1">
+      </div>
+
+      <div style="font-size:13px;font-weight:600;color:var(--text-primary);margin:14px 0 6px">✨ AI 即時校正</div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;color:var(--text-secondary);cursor:pointer;margin-bottom:6px">
+        <input type="checkbox" id="setupCorrection" style="margin-top:2px">
+        <span>開啟 AI 即時校正（用本機 Ollama 修正同音錯字，需另外安裝並啟動 Ollama）</span>
+      </label>
+      <div class="modal-hint" style="color:var(--warning, #e0a63a)">
+        ⚠️ 實測本機小模型可能改變原意（例如把「下週五」改成「本週五」），且會直接覆蓋原文、無法還原，建議保持關閉。
+      </div>
+
+      <div class="modal-hint" id="setupError" style="color:var(--danger, #e05a5a);display:none;margin-bottom:10px"></div>
+      <div class="modal-actions">
+        <button class="modal-btn secondary" id="setupSkip">略過，之後再設定</button>
+        <button class="modal-btn primary" id="setupSave">儲存並開始使用</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const $ = id => overlay.querySelector('#' + id);
+  const provider = $('setupProvider'), apiKey = $('setupApiKey'), model = $('setupModel'),
+        baseUrl = $('setupBaseUrl'), correction = $('setupCorrection'), err = $('setupError');
+
+  // 帶入目前設定（用 .value 指定，避免把設定值當成 HTML 解讀）
+  const configured = ['openrouter', 'openai_compatible'].includes(s.llm_provider);
+  provider.value = configured ? s.llm_provider : 'extractive';
+  // 已設定過服務才沿用原本的模型；否則依所選服務帶入預設模型
+  // （各服務的模型名稱格式不同，例：OpenRouter 必須是 openai/gpt-4o-mini）
+  model.value = configured ? (s.llm_model || '') : '';
+  let modelTouched = configured;
+  model.addEventListener('input', () => { modelTouched = true; });
+  baseUrl.value = s.llm_base_url || '';
+  correction.checked = !!s.enable_correction;
+  apiKey.placeholder = s.llm_api_key_set ? '已設定金鑰（留空則沿用）' : '貼上 API 金鑰';
+
+  const refresh = () => {
+    const p = provider.value;
+    $('setupLlmFields').style.display = p === 'extractive' ? 'none' : 'block';
+    baseUrl.style.display = p === 'openai_compatible' ? 'block' : 'none';
+    if (p !== 'extractive' && !modelTouched && typeof DEFAULT_MODELS !== 'undefined') {
+      model.value = DEFAULT_MODELS[p] || '';
+    }
+  };
+  provider.addEventListener('change', refresh);
+  refresh();
+
+  const showError = msg => { err.textContent = msg; err.style.display = 'block'; };
+
+  const submit = async (body) => {
+    try {
+      const r = await fetch('/api/settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      overlay.remove();
+      return true;
+    } catch (e) {
+      showError('儲存失敗：' + e.message);
+      return false;
+    }
+  };
+
+  $('setupSkip').onclick = () => submit({ setup_completed: true });
+
+  $('setupSave').onclick = async () => {
+    const p = provider.value;
+    const body = { llm_provider: p, enable_correction: correction.checked, setup_completed: true };
+    if (p !== 'extractive') {
+      const key = apiKey.value.trim();
+      if (!key && !s.llm_api_key_set) return showError('請填入 API 金鑰，或選擇「不使用」。');
+      if (!model.value.trim()) return showError('請填入模型名稱。');
+      if (p === 'openai_compatible' && !baseUrl.value.trim()) return showError('請填入服務網址。');
+      if (key) body.llm_api_key = key;          // 留空時不送出，沿用原本的金鑰
+      body.llm_model = model.value.trim();
+      if (p === 'openai_compatible') body.llm_base_url = baseUrl.value.trim();
+    }
+    if (await submit(body)) {
+      toast(p === 'extractive' ? '✅ 設定完成，AI 問答維持關閉' : '✅ 設定完成，已啟用 AI 問答', 'success');
+    }
+  };
+}
 
 // ── Remote Video Recording ───────────────────
 // 偶用 Discord 指令遠端控制本機鏡頭/螢幕錄影

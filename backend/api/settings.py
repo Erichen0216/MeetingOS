@@ -11,7 +11,7 @@ from typing import Optional
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from backend.config import BACKEND_ROOT, DATA_DIR
+from backend.config import BACKEND_ROOT, DATA_DIR, load_settings
 
 logger = logging.getLogger("meetingos.settings")
 
@@ -31,6 +31,7 @@ class SettingsResponse(BaseModel):
     # LLM
     llm_provider: str        # "extractive" | "openai" | "gemini" | "minimax"
     llm_api_key: str         # 遮蔽後的 key
+    llm_api_key_set: bool    # 是否已設定金鑰（前端不需知道金鑰內容）
     llm_model: str
     llm_base_url: str
 
@@ -54,6 +55,9 @@ class SettingsResponse(BaseModel):
     mic_device_index: int
     loopback_device_index: int
     my_speaker_name: str
+
+    # 第一次開啟的設定視窗是否已完成 / 略過
+    setup_completed: bool
 
 
 class SettingsUpdate(BaseModel):
@@ -88,6 +92,8 @@ class SettingsUpdate(BaseModel):
     mic_device_index: Optional[int] = None
     loopback_device_index: Optional[int] = None
     my_speaker_name: Optional[str] = None
+
+    setup_completed: Optional[bool] = None
 
 
 # ── 工具函數 ──────────────────────────
@@ -147,6 +153,9 @@ def _mask_key(key: str) -> str:
 @router.get("", response_model=SettingsResponse)
 async def get_settings():
     """取得目前設定"""
+    # 數值一律取自程式實際使用的設定（config.Settings），不另寫預設值：
+    # 原本這裡各自寫了一份預設值，與 config.py 不一致（例：顯示 small / cpu，實際用 large-v3 / cuda）
+    s = load_settings()
     env = _read_env()
 
     return SettingsResponse(
@@ -154,27 +163,29 @@ async def get_settings():
         audio_dir=env.get("AUDIO_DIR", str(DATA_DIR / "audio")),
         transcripts_dir=env.get("TRANSCRIPTS_DIR", str(DATA_DIR / "transcripts")),
 
-        llm_provider=env.get("LLM_PROVIDER", "extractive"),
-        llm_api_key=_mask_key(env.get("LLM_API_KEY", "")),
-        llm_model=env.get("LLM_MODEL", "gpt-4o-mini"),
-        llm_base_url=env.get("LLM_BASE_URL", ""),
+        llm_provider=s.llm_provider,
+        llm_api_key=_mask_key(s.llm_api_key),
+        llm_api_key_set=bool(s.llm_api_key),
+        llm_model=s.llm_model,
+        llm_base_url=s.llm_base_url,
 
-        whisper_model=env.get("WHISPER_MODEL", "small"),
-        whisper_device=env.get("WHISPER_DEVICE", "cpu"),
-        whisper_compute_type=env.get("WHISPER_COMPUTE_TYPE", "int8"),
-        whisper_language=env.get("WHISPER_LANGUAGE", "zh"),
+        whisper_model=s.whisper_model,
+        whisper_device=s.whisper_device,
+        whisper_compute_type=s.whisper_compute_type,
+        whisper_language=s.whisper_language,
 
-        silence_threshold_sec=float(env.get("SILENCE_THRESHOLD_SEC", "1.5")),
-        max_chunk_duration_sec=float(env.get("MAX_CHUNK_DURATION_SEC", "10.0")),
+        silence_threshold_sec=s.silence_threshold_sec,
+        max_chunk_duration_sec=s.max_chunk_duration_sec,
 
-        enable_correction=env.get("ENABLE_CORRECTION", "False").lower() in ["true", "1", "yes"],
-        correction_provider=env.get("CORRECTION_PROVIDER", "ollama"),
-        correction_model=env.get("CORRECTION_MODEL", "qwen3.5:4b"),
+        enable_correction=s.enable_correction,
+        correction_provider=s.correction_provider,
+        correction_model=s.correction_model,
 
+        mic_device_index=s.mic_device_index,
+        loopback_device_index=s.loopback_device_index,
+        my_speaker_name=s.my_speaker_name,
 
-        mic_device_index=int(env.get("MIC_DEVICE_INDEX", "-1")),
-        loopback_device_index=int(env.get("LOOPBACK_DEVICE_INDEX", "-1")),
-        my_speaker_name=env.get("MY_SPEAKER_NAME", "我"),
+        setup_completed=s.setup_completed,
     )
 
 
@@ -206,6 +217,7 @@ async def update_settings(update: SettingsUpdate):
         "mic_device_index": "MIC_DEVICE_INDEX",
         "loopback_device_index": "LOOPBACK_DEVICE_INDEX",
         "my_speaker_name": "MY_SPEAKER_NAME",
+        "setup_completed": "SETUP_COMPLETED",
     }
 
     for field_name, env_key in mapping.items():
@@ -214,7 +226,8 @@ async def update_settings(update: SettingsUpdate):
             # 跳過遮蔽的 key（未修改）
             if field_name == "llm_api_key" and "****" in str(value):
                 continue
-            str_value = str(value)
+            # 去掉換行與前後空白：貼上金鑰常夾帶換行，會在 .env 中插入額外的設定行
+            str_value = str(value).replace("\r", " ").replace("\n", " ").strip()
             if env.get(env_key) != str_value:
                 env[env_key] = str_value
                 os.environ[env_key] = str_value

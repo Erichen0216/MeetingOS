@@ -24,7 +24,8 @@ class Settings:
     deploy_mode: str = field(default_factory=lambda: _env("DEPLOY_MODE", "standalone"))
 
     # Whisper STT
-    whisper_model: str = field(default_factory=lambda: _env("WHISPER_MODEL", "large-v3"))
+    # 預設值與 backend/.env.example 一致；small 在 6 GB 顯示卡上約佔 0.6 GB，沒有 NVIDIA 顯示卡時自動改用 CPU
+    whisper_model: str = field(default_factory=lambda: _env("WHISPER_MODEL", "small"))
     whisper_device: str = field(default_factory=lambda: _env("WHISPER_DEVICE", "cuda"))
     whisper_compute_type: str = field(default_factory=lambda: _env("WHISPER_COMPUTE_TYPE", "int8_float16"))
     whisper_language: str = field(default_factory=lambda: _env("WHISPER_LANGUAGE", "auto"))
@@ -72,6 +73,11 @@ class Settings:
     )  # -1 = 自動選擇
     my_speaker_name: str = field(
         default_factory=lambda: _env("MY_SPEAKER_NAME", "我")
+    )
+
+    # 第一次開啟時的設定視窗（AI 問答金鑰、AI 即時校正）是否已完成或略過
+    setup_completed: bool = field(
+        default_factory=lambda: _env("SETUP_COMPLETED", "False").lower() in ["true", "1", "yes"]
     )
 
 

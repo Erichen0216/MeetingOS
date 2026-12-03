@@ -1,0 +1,94 @@
+"""
+設定 API 測試：預設值與程式實際使用一致、首次設定旗標、寫入過濾
+
+全程使用暫存的 .env 與隔離的環境變數，不會讀寫使用者真正的 backend/.env。
+"""
+
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+import backend.config as config
+import backend.api.settings as settings_api
+
+MANAGED_KEYS = [
+    "LLM_PROVIDER", "LLM_API_KEY", "LLM_MODEL", "LLM_BASE_URL",
+    "WHISPER_MODEL", "WHISPER_DEVICE", "WHISPER_COMPUTE_TYPE", "WHISPER_LANGUAGE",
+    "ENABLE_CORRECTION", "CORRECTION_PROVIDER", "CORRECTION_MODEL",
+    "SILENCE_THRESHOLD_SEC", "MAX_CHUNK_DURATION_SEC",
+    "MIC_DEVICE_INDEX", "LOOPBACK_DEVICE_INDEX", "MY_SPEAKER_NAME", "SETUP_COMPLETED",
+]
+
+
+@pytest.fixture
+def isolated(tmp_path, monkeypatch):
+    """暫存 .env + 不含上述設定的環境變數"""
+    env_file = tmp_path / ".env"
+    env_file.write_text("", encoding="utf-8")
+    monkeypatch.setattr(config, "BACKEND_ROOT", tmp_path)
+    monkeypatch.setattr(settings_api, "ENV_PATH", env_file)
+    monkeypatch.setattr(os, "environ", {k: v for k, v in os.environ.items() if k not in MANAGED_KEYS})
+    from backend.main import app
+    with TestClient(app) as client:
+        yield client, env_file
+
+
+def test_fresh_install_defaults(isolated):
+    """全新安裝：AI 問答金鑰為空、AI 校正關閉、尚未完成首次設定"""
+    client, _ = isolated
+    d = client.get("/api/settings").json()
+    assert d["llm_provider"] == "extractive"
+    assert d["llm_api_key"] == "" and d["llm_api_key_set"] is False
+    assert d["enable_correction"] is False
+    assert d["setup_completed"] is False
+
+
+def test_get_matches_runtime_settings(isolated):
+    """設定面板顯示的值 = 程式實際使用的值（原本面板另有一份不一致的預設值）"""
+    client, _ = isolated
+    d = client.get("/api/settings").json()
+    s = config.load_settings()
+    for field in ["whisper_model", "whisper_device", "whisper_compute_type", "whisper_language",
+                  "llm_model", "correction_model", "silence_threshold_sec", "max_chunk_duration_sec",
+                  "mic_device_index", "loopback_device_index", "my_speaker_name"]:
+        assert d[field] == getattr(s, field), field
+    assert (d["whisper_model"], d["whisper_device"]) == ("small", "cuda")
+
+
+def test_first_run_save_marks_setup_completed(isolated):
+    client, env_file = isolated
+    r = client.put("/api/settings", json={
+        "llm_provider": "openrouter", "llm_api_key": "  test-key-1234567890\n", "llm_model": "openai/gpt-4o-mini",
+        "enable_correction": False, "setup_completed": True,
+    }).json()
+    assert r["status"] == "ok"
+    d = client.get("/api/settings").json()
+    assert d["setup_completed"] is True
+    assert d["llm_api_key_set"] is True
+    assert d["llm_api_key"] == "test****7890"            # 前端只看到遮蔽值
+    text = env_file.read_text(encoding="utf-8")
+    assert "LLM_API_KEY=test-key-1234567890\n" in text    # 換行與空白已去除，不會插入額外的設定行
+
+
+def test_skip_only_marks_setup_completed(isolated):
+    client, env_file = isolated
+    client.put("/api/settings", json={"setup_completed": True})
+    d = client.get("/api/settings").json()
+    assert d["setup_completed"] is True
+    assert d["llm_provider"] == "extractive" and d["llm_api_key_set"] is False
+
+
+def test_newline_cannot_inject_env_line(isolated):
+    client, env_file = isolated
+    client.put("/api/settings", json={"my_speaker_name": "王小明\nENABLE_CORRECTION=True"})
+    lines = env_file.read_text(encoding="utf-8").splitlines()
+    assert "ENABLE_CORRECTION=True" not in lines
+    assert client.get("/api/settings").json()["enable_correction"] is False
+
+
+def test_masked_key_is_not_written_back(isolated):
+    client, env_file = isolated
+    client.put("/api/settings", json={"llm_api_key": "real-key-abcdefgh1234"})
+    client.put("/api/settings", json={"llm_api_key": "real****1234"})   # 前端原樣送回遮蔽值
+    assert "LLM_API_KEY=real-key-abcdefgh1234" in env_file.read_text(encoding="utf-8")
