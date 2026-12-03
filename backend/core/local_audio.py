@@ -19,6 +19,7 @@ from typing import Callable, Optional
 
 import numpy as np
 from backend.config import load_settings
+from backend.core.stt_quality_guard import STTQualityGuard
 
 logger = logging.getLogger("meetingos.local_audio")
 
@@ -60,8 +61,8 @@ class LocalAudioCapture:
     POLL_INTERVAL_SEC = 0.01  # 資料不足一個 chunk 時的輪詢間隔
     SILENCE_THRESHOLD = 1.5   # 停頓幾秒算一句話結束
     MAX_CHUNK_SEC = 10.0      # 最大累積時間
-    # 靜音閾值（RMS 低於此值視為靜音）
-    SILENCE_RMS = 0.002
+    # 靜音閾值（RMS 低於此值視為靜音）；與轉錄端的靜音過濾共用同一個值
+    SILENCE_RMS = STTQualityGuard.MIN_INPUT_ENERGY
 
     def __init__(self, on_chunk: Optional[Callable] = None):
         """
