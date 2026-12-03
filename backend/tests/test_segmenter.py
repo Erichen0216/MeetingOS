@@ -1,0 +1,234 @@
+"""
+語句切段測試（backend/core/segmenter.py）
+
+以能量門檻的假 VAD 取代 Silero，結果可預期；不需要麥克風或模型檔。
+"""
+
+import asyncio
+
+import numpy as np
+import pytest
+
+from backend.core.segmenter import RATE, SpeechSegmenter, convertible_bytes, to_16k_mono
+
+SPEECH_AMP = 0.3
+
+
+def fake_vad(audio, frame=160, min_gap=0.2):
+    """|振幅| > 0.05 的 10ms frame 視為人聲；間隔短於 min_gap 秒的區段合併"""
+    n = len(audio) // frame
+    if n == 0:
+        return []
+    active = np.abs(audio[: n * frame]).reshape(n, frame).max(axis=1) > 0.05
+    segs, start = [], None
+    for i, a in enumerate(active):
+        if a and start is None:
+            start = i
+        elif not a and start is not None:
+            segs.append([start * frame, i * frame]); start = None
+    if start is not None:
+        segs.append([start * frame, n * frame])
+    merged = []
+    for s, e in segs:
+        if merged and s - merged[-1][1] < min_gap * RATE:
+            merged[-1][1] = e
+        else:
+            merged.append([s, e])
+    return [tuple(x) for x in merged]
+
+
+def speech(sec):
+    t = np.arange(int(sec * RATE)) / RATE
+    return (SPEECH_AMP * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+
+
+def silence(sec, noise=0.004):
+    """沒有人說話時麥克風 / 系統音訊仍持續送出的低雜訊"""
+    rng = np.random.default_rng(int(sec * 1000))
+    return rng.normal(0, noise, int(sec * RATE)).astype(np.float32)
+
+
+def feed_in_pieces(seg, audio, piece_sec=0.2):
+    """模擬切段執行緒每 0.2 秒送入一次並檢查"""
+    out, step = [], int(piece_sec * RATE)
+    for i in range(0, len(audio), step):
+        seg.feed(audio[i:i + step])
+        out += seg.poll()
+    return out
+
+
+def make(silence_sec=1.5, max_chunk_sec=10.0):
+    return SpeechSegmenter(silence_sec, max_chunk_sec, vad_fn=fake_vad)
+
+
+# ── 停頓切段 ──────────────────────────
+
+def test_continuous_background_noise_never_flushes_and_stays_small():
+    """舊版問題：資料一直進來 → 永遠等不到「停頓」，只能每 10 秒硬切"""
+    seg = make()
+    out = feed_in_pieces(seg, silence(30))
+    assert out == []
+    assert seg.buffered_sec <= 0.5                        # 沒有人聲的音訊不會一直累積
+
+
+def test_sentence_is_sent_after_pause_even_with_continuous_data():
+    seg = make()
+    out = feed_in_pieces(seg, np.concatenate([silence(3), speech(2.5), silence(2.0), silence(5)]))
+    assert len(out) == 1
+    chunk, ago = out[0]
+    assert 2.5 <= len(chunk) / RATE <= 2.5 + 0.3 + 0.2 + 0.01   # 語音 + 開頭保留 + 結尾補白
+    # 送出時機：說完後停頓 1.5 秒左右（不是等滿 10 秒）
+    assert out and ago == pytest.approx(2.5 + 0.3 + 1.5, abs=0.3)
+
+
+def test_no_flush_before_pause_is_long_enough():
+    seg = make(silence_sec=1.5)
+    out = feed_in_pieces(seg, np.concatenate([speech(2.0), silence(1.0)]))
+    assert out == []
+
+
+def test_two_sentences_are_split_at_the_pause():
+    seg = make()
+    out = feed_in_pieces(seg, np.concatenate([speech(2), silence(2), speech(3), silence(2)]))
+    # 第一句從緩衝開頭開始（沒有前置保留）；第二句 = 開頭保留 0.3 + 語音 3 + 結尾補白 0.2
+    assert [round(len(c) / RATE, 2) for c, _ in out] == [2.2, 3.5]
+
+
+# ── 連續說話超過上限 ──────────────────────
+
+def test_long_speech_is_cut_at_breathing_gaps_without_overlap():
+    seg = make(max_chunk_sec=10.0)
+    parts = []
+    for _ in range(8):                                    # 8 × (3 秒語音 + 0.4 秒換氣) ≈ 27 秒
+        parts += [speech(3.0), silence(0.4, noise=0.0)]
+    audio = np.concatenate(parts + [silence(2.0)])
+    out = feed_in_pieces(seg, audio)
+    assert len(out) >= 3
+    assert all(len(c) / RATE <= 10.0 + 1e-6 for c, _ in out)
+    # 切點落在換氣空檔：每段的開頭與結尾都不是說話中
+    for c, _ in out[:-1]:
+        assert np.abs(c[-80:]).max() < 0.05
+    # 不重疊、不遺失：所有語音樣本都剛好出現一次
+    total_speech = sum(int(np.sum(np.abs(c) > 0.05)) for c, _ in out)
+    assert total_speech == int(np.sum(np.abs(audio) > 0.05))
+
+
+def test_long_speech_without_any_gap_is_still_bounded():
+    seg = make(max_chunk_sec=10.0)
+    out = feed_in_pieces(seg, np.concatenate([speech(25), silence(2)]))
+    assert all(len(c) / RATE <= 10.0 + 1e-6 for c, _ in out)
+    assert sum(len(c) for c, _ in out) / RATE == pytest.approx(25 + 0.2, abs=0.05)
+
+
+# ── 停止 / 暫停 ──────────────────────────
+
+def test_finish_sends_last_sentence_without_waiting():
+    seg = make()
+    assert feed_in_pieces(seg, np.concatenate([silence(1), speech(2)])) == []
+    out = seg.finish()
+    assert len(out) == 1 and len(out[0][0]) / RATE == pytest.approx(2.3, abs=0.05)
+    assert seg.buffered_sec == 0
+
+
+def test_finish_drops_buffer_without_speech():
+    seg = make()
+    feed_in_pieces(seg, silence(3))
+    assert seg.finish() == []
+
+
+# ── 音訊格式換算 ──────────────────────────
+
+def _pcm(freq, rate, sec, channels):
+    t = np.arange(int(rate * sec)) / rate
+    mono = (0.5 * np.sin(2 * np.pi * freq * t) * 32767).astype(np.int16)
+    return np.repeat(mono[:, None], channels, axis=1).tobytes()
+
+
+def _dominant_freq(audio):
+    spec = np.abs(np.fft.rfft(audio))
+    return np.argmax(spec) * RATE / len(audio)
+
+
+@pytest.mark.parametrize("rate,channels", [(48000, 2), (44100, 2), (16000, 1), (32000, 1)])
+def test_resample_keeps_duration_and_pitch(rate, channels):
+    """舊版把 44100 Hz 當成 48000 Hz 除以 3：輸出 14.7 kHz 卻標成 16 kHz，語速快約 9%"""
+    out = to_16k_mono(_pcm(440, rate, 2.0, channels), rate, channels)
+    assert len(out) / RATE == pytest.approx(2.0, abs=0.01)
+    assert _dominant_freq(out) == pytest.approx(440, abs=3)
+
+
+def test_convertible_bytes_aligns_frames():
+    assert convertible_bytes(1000, 48000, 2) == 996          # 12 bytes = 3 frames × 2ch × 2B
+    assert convertible_bytes(1000, 44100, 2) == 1000
+    assert convertible_bytes(1001, 16000, 1) == 1000
+
+
+# ── 時間戳記 ──────────────────────────
+
+def test_pipeline_timestamp_is_when_speech_started():
+    from backend.config import Settings
+    from backend.core.audio_pipeline import AudioPipeline
+
+    async def run():
+        stamps = []
+
+        async def on_transcript(r):
+            stamps.append(r.timestamp)
+
+        p = AudioPipeline(Settings(whisper_device="cpu"), on_transcript=on_transcript)
+        p.transcriber.load = lambda: None
+        p.transcriber.transcribe = lambda a: ("測試", -0.1, "zh")
+        p.quality_guard.is_silent = lambda a: False
+        p.quality_guard.check = lambda *a, **k: {"passed": True, "issues": [], "text": ""}
+        p.start(asyncio.get_running_loop())
+        p._meeting_start_time -= 30                        # 會議已進行 30 秒
+        p.push_chunk(speech(1), "local_mic", "我", start_ago=6.0)
+        p.push_chunk(speech(1), "local_mic", "我", start_ago=99.0)   # 不可為負
+        await p.stop(drain=True)
+        return stamps
+
+    stamps = asyncio.run(run())
+    assert stamps[0] == pytest.approx(24.0, abs=0.2)
+    assert stamps[1] == 0.0
+
+
+# ── 系統完全安靜時 loopback 不送資料 ──────────────────
+
+def _capture(monkeypatch, clock):
+    import backend.core.local_audio as la
+    monkeypatch.setattr(la.time, "time", lambda: clock["t"])
+    cap = la.LocalAudioCapture()
+    cap._loopback_stream = object()                       # 假裝系統音訊軌已開啟
+    cap._segmenters = {t: make(silence_sec=1.5) for t in ("mic", "system")}
+    cap._reset_idle_clock()
+    return cap
+
+
+def test_no_data_while_silent_still_ends_the_sentence(monkeypatch):
+    """說完後 loopback 不再送資料：仍要在停頓後送出，不能卡到下一句或停止錄音"""
+    clock = {"t": 1000.0}
+    cap = _capture(monkeypatch, clock)
+    seg = cap._segmenters["system"]
+    seg.feed(speech(2.0))
+    clock["t"] += 2.0
+    cap._last_data["system"] = clock["t"]                 # 最後一筆資料：說完那一刻
+    assert seg.poll() == []
+    clock["t"] += 1.8                                     # 之後 1.8 秒完全沒有資料
+    cap._pad_idle("system")
+    out = seg.poll()
+    assert len(out) == 1
+    chunk, ago = out[0]
+    assert len(chunk) / RATE == pytest.approx(2.2, abs=0.05)
+    assert ago == pytest.approx(2.0 + 1.8, abs=0.05)      # 時間軸與實際時間一致
+
+
+def test_no_padding_while_paused_or_track_closed(monkeypatch):
+    clock = {"t": 1000.0}
+    cap = _capture(monkeypatch, clock)
+    clock["t"] += 5
+    cap._paused = True
+    cap._pad_idle("system")
+    assert cap._segmenters["system"].buffered_sec == 0
+    cap._paused = False
+    cap._pad_idle("mic")                                  # 麥克風軌沒有開
+    assert cap._segmenters["mic"].buffered_sec == 0

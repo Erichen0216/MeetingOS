@@ -19,10 +19,10 @@ class STTQualityGuard:
     MAX_REPEAT_RATIO = 0.5      # bigram 重複率閾值
     MAX_CHARS_PER_SEC = 25.0    # 中英混合每秒最多 25 字（英文單字佔多字元）
     MIN_CHARS_PER_SEC = 0.1     # 每秒最低 0.1 字（太低 = 異常）
-    # 靜音判定的 RMS 閾值。收音模組（local_audio.SILENCE_RMS）直接引用此值，兩者必須一致：
-    # 曾經收音端用 0.002、這裡用 0.005，音量介於兩者之間的語音（喇叭音量小、說話小聲）
-    # 會被收音端切段送出、卻在轉錄前整段丟棄，而且沒有任何紀錄。
-    MIN_INPUT_ENERGY = 0.002
+    # 靜音判定的 RMS 閾值。收音端已用人聲偵測（Silero VAD）切段，只送出有人聲的片段；
+    # 這裡只擋真正的靜音。曾設 0.005，喇叭音量小、說話小聲的整句被丟棄且不留紀錄
+    # （實測 TTS 音量 55% 經系統音訊錄到 rms≈0.0014，人聲偵測有抓到、可正確辨識）。
+    MIN_INPUT_ENERGY = 0.001
     MAX_INFERENCE_SEC = 30.0    # large-v3 推論時間較長，放寬超時
 
     def check(self, text: str, audio: np.ndarray, 

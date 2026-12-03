@@ -101,7 +101,8 @@ graph TD
 │   ├── services/              # 應用層流程：持有狀態、編排 core 元件
 │   │   └── recording.py       #   錄音狀態、on_transcript（DB → RAG → WS → 糾錯）
 │   ├── core/                  # 核心演算法 / 引擎，不依賴 FastAPI
-│   │   ├── local_audio.py     #   PyAudioWPatch 雙軌收音、停頓切句、降採樣
+│   │   ├── local_audio.py     #   PyAudioWPatch 雙軌收音
+│   │   ├── segmenter.py       #   人聲偵測切句（Silero VAD）、重取樣至 16 kHz
 │   │   ├── audio_pipeline.py  #   asyncio queue + Faster-Whisper 推論
 │   │   ├── stt_quality_guard.py # Whisper 幻覺偵測
 │   │   ├── llm.py             #   LLM 供應商統一介面、摘要、糾錯、串流
@@ -142,9 +143,9 @@ graph TD
 3. 若前端選擇 **Extractive**，系統不發出網路請求，直接在本地執行文本抽取。
 
 ### 5.2 語音與 AI 即時糾錯管線
-1. **收音**：`core/local_audio.py` 以裝置原生取樣率擷取麥克風與 WASAPI loopback 兩軌，轉 mono 後降採樣至 `16000Hz`。
-2. **切片**：停頓超過 `SILENCE_THRESHOLD_SEC`（預設 1.5 秒）即斷句；連續講話超過 `MAX_CHUNK_DURATION_SEC`（預設 10 秒）強制切片並保留 1 秒重疊。
-3. **STT**：`core/audio_pipeline.py` 以單一 worker 依序交由 Faster-Whisper 轉錄（Semaphore 確保 GPU 單一存取）。中文或自動偵測時注入 `initial_prompt="以下是一段會議記錄對話，請務必使用繁體中文（台灣）輸出。"`。
+1. **收音**：`core/local_audio.py` 以裝置原生取樣率擷取麥克風與 WASAPI loopback 兩軌；切段執行緒每 0.2 秒取走新資料，以 `core/segmenter.py` 轉 mono 並重取樣至 `16000Hz`（非整數倍取樣率如 44.1 kHz 用內插）。系統安靜時 loopback 不送資料，期間補上等長靜音，時間軸與實際時間一致。
+2. **切片**：以 Silero VAD（faster-whisper 內建）判斷人聲，說完後停頓超過 `SILENCE_THRESHOLD_SEC`（預設 1.5 秒）即送出一句；連續說話超過 `MAX_CHUNK_DURATION_SEC`（預設 10 秒）時在換氣空檔切開，不重疊。沒有人聲的音訊直接丟棄。段落時間戳記為開口說話的時間。
+3. **STT**：`core/audio_pipeline.py` 以單一 worker 依序交由 Faster-Whisper 轉錄（Semaphore 確保 GPU 單一存取；實測兩軌同時轉錄不會更快，見 requirement.md §7.1）。中文或自動偵測時注入 `initial_prompt="以下是一段會議記錄對話，請務必使用繁體中文（台灣）輸出。"`。
 4. **品質檢查**：`core/stt_quality_guard.py` 過濾重複 n-gram、字數異常、靜音幻覺。
 5. **落地與推送**：`services/recording.py` 寫入 SQLite、經 `/ws/transcript` 廣播 `transcript` 事件，並在單一背景執行緒索引 ChromaDB（不阻塞事件迴圈）。
 6. **糾錯**：非同步呼叫 `Ollama` 修正錯字；若結果有效則更新 DB、覆寫 ChromaDB 索引並廣播 `transcript_correction`，前端附加 `✨` 提示。

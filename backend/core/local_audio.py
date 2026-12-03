@@ -19,7 +19,7 @@ from typing import Callable, Optional
 
 import numpy as np
 from backend.config import load_settings
-from backend.core.stt_quality_guard import STTQualityGuard
+from backend.core.segmenter import SpeechSegmenter, convertible_bytes, to_16k_mono
 
 logger = logging.getLogger("meetingos.local_audio")
 
@@ -59,23 +59,21 @@ class LocalAudioCapture:
     TARGET_RATE = 16000       # Whisper 需要 16kHz
     CHUNK_FRAMES = 1024       # 每次讀取的 frames
     POLL_INTERVAL_SEC = 0.01  # 資料不足一個 chunk 時的輪詢間隔
-    SILENCE_THRESHOLD = 1.5   # 停頓幾秒算一句話結束
-    MAX_CHUNK_SEC = 10.0      # 最大累積時間
-    # 靜音閾值（RMS 低於此值視為靜音）；與轉錄端的靜音過濾共用同一個值
-    SILENCE_RMS = STTQualityGuard.MIN_INPUT_ENERGY
+    SEGMENT_INTERVAL_SEC = 0.2  # 切段判斷（人聲偵測）的執行間隔
+    IDLE_GAP_SEC = 0.3          # 超過這麼久沒收到資料 → 視為靜音並補上（見 _pad_idle）
 
     def __init__(self, on_chunk: Optional[Callable] = None):
         """
-        on_chunk(track: str, audio: np.ndarray, speaker_name: str)
+        on_chunk(track: str, audio: np.ndarray, speaker_name: str, start_ago: float)
           track: "mic" 或 "system"
-          audio: float32 numpy array, 16kHz mono
+          audio: float32 numpy array, 16kHz mono（一句話，以停頓為界）
           speaker_name: 說話者名稱
+          start_ago: 這句開頭距離現在幾秒（換算會議時間戳記用）
         """
         self.on_chunk = on_chunk
         settings = load_settings()
         self.silence_threshold = settings.silence_threshold_sec
         self.max_chunk_sec = settings.max_chunk_duration_sec
-        self.overlap_sec = 1.0  # 重疊 1.0 秒
         
         self._pa: Optional[pyaudio.PyAudio] = None
         self._mic_stream = None
@@ -87,12 +85,17 @@ class LocalAudioCapture:
 
         # 錄音狀態
         self._my_name = "我"
+        # 讀取執行緒寫入的原始 PCM（受 _lock 保護）；切段執行緒定期取走、換算、交給 segmenter
         self._mic_buffer = bytearray()
         self._loopback_buffer = bytearray()
-        self._mic_last_time = time.time()
-        self._loopback_last_time = time.time()
         self._lock = threading.Lock()
         self._paused = False  # 受 _lock 保護
+        # 切段狀態（受 _seg_lock 保護）。鎖的順序一律 _seg_lock → _lock
+        self._seg_lock = threading.Lock()
+        self._segmenters: dict[str, SpeechSegmenter] = {}
+        # 各軌最後收到資料的時間（受 _lock 保護）、已補靜音到哪個時間點（受 _seg_lock 保護）
+        self._last_data = {"mic": 0.0, "system": 0.0}
+        self._padded_until = {"mic": 0.0, "system": 0.0}
 
         # 裝置資訊（start 後填入）
         self._mic_rate = 16000
@@ -224,6 +227,11 @@ class LocalAudioCapture:
         self._paused = False
         self._mic_buffer = bytearray()
         self._loopback_buffer = bytearray()
+        self._segmenters = {
+            track: SpeechSegmenter(self.silence_threshold, self.max_chunk_sec)
+            for track in ("mic", "system")
+        }
+        self._reset_idle_clock()
         opened = {"mic": None, "loopback": None}
 
         # 自動選裝置
@@ -284,9 +292,9 @@ class LocalAudioCapture:
             except Exception as e:
                 logger.error(f"Failed to open loopback: {e}")
 
-        # 停頓偵測 thread
+        # 切段 thread（人聲偵測 → 停頓即送出一句）
         self._flush_thread = threading.Thread(
-            target=self._watch_silence, daemon=True
+            target=self._segment_loop, daemon=True
         )
         self._flush_thread.start()
 
@@ -306,10 +314,8 @@ class LocalAudioCapture:
                 if t.is_alive():
                     logger.warning(f"Audio thread {t.name} did not exit within 2s.")
 
-        # Flush 剩餘 buffer
-        with self._lock:
-            self._flush("mic")
-            self._flush("system")
+        # 送出剩餘的語音（最後一句不必等停頓）
+        self._finish_all()
 
         # 關閉 streams
         if self._mic_stream:
@@ -343,19 +349,20 @@ class LocalAudioCapture:
             if self._paused:
                 return
             self._paused = True
-            self._flush("mic")
-            self._flush("system")
+        self._finish_all()
         logger.info("Local audio capture paused.")
 
     def resume(self):
         """繼續收音"""
-        with self._lock:
+        with self._seg_lock, self._lock:
             if not self._paused:
                 return
             self._paused = False
             self._mic_buffer = bytearray()
             self._loopback_buffer = bytearray()
-            self._mic_last_time = self._loopback_last_time = time.time()
+            for seg in self._segmenters.values():
+                seg.reset()
+            self._reset_idle_clock()
         logger.info("Local audio capture resumed.")
 
     @property
@@ -388,14 +395,7 @@ class LocalAudioCapture:
                     if self._paused:
                         continue  # 暫停中：照常從裝置讀出（避免舊聲音積在裝置緩衝區），但直接丟棄
                     self._mic_buffer.extend(data)
-                    self._mic_last_time = time.time()
-
-                    # 檢查最大切片長度，強制切片並保留 overlap
-                    max_bytes = int(self._mic_rate * self._mic_channels * 2 
-                                    * self.max_chunk_sec)
-                    if len(self._mic_buffer) >= max_bytes:
-                        keep = int(self._mic_rate * self._mic_channels * 2 * self.overlap_sec)
-                        self._flush("mic", keep_bytes=keep)
+                    self._last_data["mic"] = time.time()
             except Exception as e:
                 if self._running:
                     logger.warning(f"Mic read error: {e}")
@@ -423,83 +423,99 @@ class LocalAudioCapture:
                     if self._paused:
                         continue  # 暫停中：照常從裝置讀出，但直接丟棄
                     self._loopback_buffer.extend(data)
-                    self._loopback_last_time = time.time()
-
-                    max_bytes = int(self._loopback_rate * 2
-                                    * self._loopback_channels
-                                    * self.max_chunk_sec)
-                    if len(self._loopback_buffer) >= max_bytes:
-                        keep = int(self._loopback_rate * self._loopback_channels * 2 * self.overlap_sec)
-                        self._flush("system", keep_bytes=keep)
+                    self._last_data["system"] = time.time()
             except Exception as e:
                 if self._running:
                     logger.warning(f"Loopback read error: {e}")
                 break
         logger.info("Loopback read thread ended.")
 
-    def _watch_silence(self):
-        """如果超過 silence_threshold 沒聲音就 flush，不留 overlap"""
+    def _segment_loop(self):
+        """定期把新收到的音訊交給 segmenter；偵測到「說完並停頓」就送出一句"""
+        warned = set()
         while self._running:
-            now = time.time()
-            with self._lock:
-                if (len(self._mic_buffer) > 0 and 
-                        now - self._mic_last_time > self.silence_threshold):
-                    self._flush("mic", keep_bytes=0)
+            with self._seg_lock:
+                for track in ("mic", "system"):
+                    try:
+                        self._feed(track)
+                        self._pad_idle(track)
+                        for audio, ago in self._segmenters[track].poll():
+                            self._emit(track, audio, ago)
+                    except Exception as e:
+                        # 丟掉這一軌的緩衝，避免持續出錯時無限累積；同一軌只警告一次
+                        self._segmenters[track].reset()
+                        if track not in warned:
+                            warned.add(track)
+                            logger.warning(f"Segmenter error ({track}): {e}")
+            time.sleep(self.SEGMENT_INTERVAL_SEC)
 
-                if (len(self._loopback_buffer) > 0 and 
-                        now - self._loopback_last_time > self.silence_threshold):
-                    self._flush("system", keep_bytes=0)
-            time.sleep(0.1)
+    def _reset_idle_clock(self):
+        now = time.time()
+        for track in ("mic", "system"):
+            self._last_data[track] = now
+            self._padded_until[track] = now
 
-    def _flush(self, track: str, keep_bytes: int = 0):
-        """將 buffer 轉成 16kHz mono float32 觸發 callback。如果 keep_bytes > 0 則保留尾段做 overlap"""
+    def _pad_idle(self, track: str):
+        """沒有資料進來的期間補上等長的靜音（呼叫端須持有 _seg_lock）
+
+        系統完全安靜時，WASAPI loopback 不會送出任何資料（而不是送出無聲資料）。
+        segmenter 以「說完後的靜音長度」判斷一句結束；沒有資料就永遠等不到靜音，
+        句子會卡到下一句或停止錄音才送出（時間戳記也跟著錯）。補上靜音後，
+        segmenter 的時間軸與實際時間一致。
+        """
+        stream = self._mic_stream if track == "mic" else self._loopback_stream
+        if stream is None:
+            return
+        with self._lock:
+            if self._paused:
+                return
+            last = self._last_data[track]
+        now = time.time()
+        if now - last < self.IDLE_GAP_SEC:
+            return
+        since = max(last, self._padded_until[track])
+        n = int((now - since) * self.TARGET_RATE)
+        if n > 0:
+            self._segmenters[track].feed(np.zeros(n, dtype=np.float32))
+            self._padded_until[track] = now
+
+    def _take_raw(self, track: str) -> bytes:
+        """取走可完整換算的原始 PCM（呼叫端須持有 _seg_lock）"""
+        with self._lock:
+            if track == "mic":
+                buf, rate, ch = self._mic_buffer, self._mic_rate, self._mic_channels
+            else:
+                buf, rate, ch = self._loopback_buffer, self._loopback_rate, self._loopback_channels
+            n = convertible_bytes(len(buf), rate, ch)
+            raw = bytes(buf[:n])
+            del buf[:n]
+            return raw
+
+    def _feed(self, track: str):
+        raw = self._take_raw(track)
+        if not raw:
+            return
         if track == "mic":
-            raw = bytes(self._mic_buffer)
-            if keep_bytes > 0 and len(self._mic_buffer) > keep_bytes:
-                self._mic_buffer = bytearray(self._mic_buffer[-keep_bytes:])
-            else:
-                self._mic_buffer = bytearray()
-            rate = self._mic_rate
-            channels = self._mic_channels
-            speaker = self._my_name
-        elif track == "system":
-            raw = bytes(self._loopback_buffer)
-            if keep_bytes > 0 and len(self._loopback_buffer) > keep_bytes:
-                self._loopback_buffer = bytearray(self._loopback_buffer[-keep_bytes:])
-            else:
-                self._loopback_buffer = bytearray()
-            rate = self._loopback_rate
-            channels = self._loopback_channels
-            speaker = "系統音訊"
+            audio = to_16k_mono(raw, self._mic_rate, self._mic_channels)
         else:
-            return
+            audio = to_16k_mono(raw, self._loopback_rate, self._loopback_channels)
+        self._segmenters[track].feed(audio)
 
-        if len(raw) < 100:
-            return
+    def _finish_all(self):
+        """停止 / 暫停：把兩軌緩衝中剩下的語音送出"""
+        with self._seg_lock:
+            for track, seg in self._segmenters.items():
+                try:
+                    self._feed(track)
+                    for audio, ago in seg.finish():
+                        self._emit(track, audio, ago)
+                except Exception as e:
+                    logger.warning(f"Segmenter finish error ({track}): {e}")
 
-        # int16 → float32
-        audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-
-        # stereo → mono
-        if channels > 1:
-            audio = audio.reshape(-1, channels).mean(axis=1)
-
-        # 降採樣到 16kHz（block-average decimation，避免 aliasing）
-        if rate != self.TARGET_RATE:
-            factor = int(round(rate / self.TARGET_RATE))
-            if factor > 1:
-                # 截斷到 factor 的整數倍，然後做 block 平均
-                trim = len(audio) - len(audio) % factor
-                audio = audio[:trim].reshape(-1, factor).mean(axis=1)
-
-        # 靜音過濾
-        rms = np.sqrt(np.mean(audio ** 2))
-        if rms < self.SILENCE_RMS:
-            logger.debug(f"[{track}] Silence skipped (rms={rms:.6f})")
-            return
-
-        duration = len(audio) / self.TARGET_RATE
-        logger.info(f"[{track}] Flushing chunk: {duration:.1f}s, rms={rms:.4f}, speaker={speaker}")
-
+    def _emit(self, track: str, audio: np.ndarray, start_ago: float):
+        speaker = self._my_name if track == "mic" else "系統音訊"
+        rms = float(np.sqrt(np.mean(audio ** 2))) if len(audio) else 0.0
+        logger.info(f"[{track}] Flushing chunk: {len(audio) / self.TARGET_RATE:.1f}s, "
+                    f"rms={rms:.4f}, speaker={speaker}")
         if self.on_chunk:
-            self.on_chunk(track, audio, speaker)
+            self.on_chunk(track, audio, speaker, start_ago)

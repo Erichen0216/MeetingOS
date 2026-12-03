@@ -286,8 +286,13 @@ class AudioPipeline:
             paused += now - self._pause_started
         return max(0.0, now - self._meeting_start_time - paused)
 
-    def push_chunk(self, audio: np.ndarray, speaker_id: str, speaker_name: str):
-        """推入音訊 chunk（非同步安全）"""
+    def push_chunk(self, audio: np.ndarray, speaker_id: str, speaker_name: str,
+                   start_ago: float = 0.0):
+        """推入音訊 chunk（非同步安全）
+
+        start_ago：這句開頭距離現在幾秒。時間戳記標在開口說話的時間，
+        而不是切段送出的時間（句子結束再加上停頓秒數）。
+        """
         if not self._running:
             return
         try:
@@ -295,7 +300,7 @@ class AudioPipeline:
                 # 在推入當下就換算成會議時間：若在佇列中排隊時剛好暫停 / 繼續，時間戳仍正確
                 self._loop.call_soon_threadsafe(
                     self._queue.put_nowait,
-                    (audio, speaker_id, speaker_name, self.elapsed())
+                    (audio, speaker_id, speaker_name, max(0.0, self.elapsed() - start_ago))
                 )
         except Exception as e:
             logger.warning(f"Failed to push chunk: {e}")
