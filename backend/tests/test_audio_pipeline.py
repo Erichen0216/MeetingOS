@@ -135,6 +135,8 @@ class TestPromptEcho:
         "請務必使用繁體中文（台灣）輸出。",   # 實測原樣吐出
         " 請務必使用繁體中文）輸出。",        # 實測漏字變體
         "以下是一段會議記錄對話",
+        "請務必使用繁體中文，請務必使用繁體中文，請務必使用繁體中文，",   # 實測重複吐出
+        "請務必使用繁體中文，請務必使用繁體中文，輸出。",
     ])
     def test_detects_echo(self, text):
         from backend.core.audio_pipeline import is_prompt_echo
@@ -145,6 +147,8 @@ class TestPromptEcho:
         "請大家使用中文發言",
         "好的",   # 過短不判定
         "記錄",   # 過短不判定
+        "好的，我們開始吧，請務必使用繁體中文",   # 有子句不是 prompt → 保留
+        "會議記錄，請大家下週一前交給我。",
     ])
     def test_keeps_real_speech(self, text):
         from backend.core.audio_pipeline import is_prompt_echo

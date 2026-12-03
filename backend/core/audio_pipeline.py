@@ -13,6 +13,7 @@ MeetingOS Audio Pipeline — VAD → STT → 品質檢查 → 推送
 import asyncio
 import io
 import logging
+import re
 import time
 import threading
 from dataclasses import dataclass
@@ -38,6 +39,9 @@ ECHO_REFERENCE_ID = "local_system"
 ECHO_TARGET_ID = "local_mic"
 
 
+_CLAUSE_SPLIT = re.compile(r"[，。、！？；：,.!?;:\s]+")
+
+
 def is_prompt_echo(segment_text: str, prompt: str,
                    min_len: int = 4, threshold: float = 0.8) -> bool:
     """判斷 Whisper 輸出的段落是否只是 initial_prompt 的回聲（幻覺）。
@@ -45,11 +49,27 @@ def is_prompt_echo(segment_text: str, prompt: str,
     以「段落字元中，依序出現在 prompt 裡的比例」判斷，
     可涵蓋 Whisper 吐出 prompt 時漏字 / 改標點的變體，例如
     「請務必使用繁體中文）輸出。」。
+
+    Whisper 也會把 prompt 的片段重複吐好幾次（實測「請務必使用繁體中文，請務必使用
+    繁體中文，請務必使用繁體中文，」），整段與 prompt 比對的比例因此偏低；
+    所以再逐子句檢查：每個子句都是 prompt 的回聲（很短的子句須完整出現在 prompt 中），
+    整段才算回聲。任何一個子句不是（如「好的，我們開始吧，請務必使用繁體中文」）就保留。
     """
+    ref = normalize_text(prompt)
     seg = normalize_text(segment_text)
-    if len(seg) < min_len:
+    if len(seg) < min_len or not ref:
         return False
-    return ordered_match_ratio(seg, normalize_text(prompt)) >= threshold
+    if ordered_match_ratio(seg, ref) >= threshold:
+        return True
+    clauses = [normalize_text(c) for c in _CLAUSE_SPLIT.split(segment_text)]
+    clauses = [c for c in clauses if c]
+    if len(clauses) < 2:
+        return False
+    for c in clauses:
+        need = threshold if len(c) >= min_len else 1.0
+        if ordered_match_ratio(c, ref) < need:
+            return False
+    return True
 
 
 @dataclass
