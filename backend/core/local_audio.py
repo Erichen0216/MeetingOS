@@ -61,6 +61,7 @@ class LocalAudioCapture:
     POLL_INTERVAL_SEC = 0.01  # 資料不足一個 chunk 時的輪詢間隔
     SEGMENT_INTERVAL_SEC = 0.2  # 切段判斷（人聲偵測）的執行間隔
     IDLE_GAP_SEC = 0.3          # 超過這麼久沒收到資料 → 視為靜音並補上（見 _pad_idle）
+    MIC_HOLD_MAX_SEC = 3.0      # 麥克風語句等待同時段系統音訊語句先送出的上限（見 _release_held_mic）
 
     def __init__(self, on_chunk: Optional[Callable] = None):
         """
@@ -96,6 +97,8 @@ class LocalAudioCapture:
         # 各軌最後收到資料的時間（受 _lock 保護）、已補靜音到哪個時間點（受 _seg_lock 保護）
         self._last_data = {"mic": 0.0, "system": 0.0}
         self._padded_until = {"mic": 0.0, "system": 0.0}
+        # 暫緩送出的麥克風語句：[(audio, start_ago, 暫緩的時間)]（受 _seg_lock 保護）
+        self._held_mic: list = []
 
         # 裝置資訊（start 後填入）
         self._mic_rate = 16000
@@ -231,6 +234,7 @@ class LocalAudioCapture:
             track: SpeechSegmenter(self.silence_threshold, self.max_chunk_sec)
             for track in ("mic", "system")
         }
+        self._held_mic = []
         self._reset_idle_clock()
         opened = {"mic": None, "loopback": None}
 
@@ -362,6 +366,7 @@ class LocalAudioCapture:
             self._loopback_buffer = bytearray()
             for seg in self._segmenters.values():
                 seg.reset()
+            self._held_mic = []
             self._reset_idle_clock()
         logger.info("Local audio capture resumed.")
 
@@ -434,20 +439,51 @@ class LocalAudioCapture:
         """定期把新收到的音訊交給 segmenter；偵測到「說完並停頓」就送出一句"""
         warned = set()
         while self._running:
-            with self._seg_lock:
-                for track in ("mic", "system"):
-                    try:
-                        self._feed(track)
-                        self._pad_idle(track)
-                        for audio, ago in self._segmenters[track].poll():
-                            self._emit(track, audio, ago)
-                    except Exception as e:
-                        # 丟掉這一軌的緩衝，避免持續出錯時無限累積；同一軌只警告一次
-                        self._segmenters[track].reset()
-                        if track not in warned:
-                            warned.add(track)
-                            logger.warning(f"Segmenter error ({track}): {e}")
+            self._segment_tick(warned)
             time.sleep(self.SEGMENT_INTERVAL_SEC)
+
+    def _segment_tick(self, warned: set):
+        with self._seg_lock:
+            # 系統音訊先處理：同時說完的兩句，系統那句先進入轉錄佇列（喇叭回音比對需要）
+            for track in ("system", "mic"):
+                try:
+                    self._feed(track)
+                    self._pad_idle(track)
+                    for audio, ago in self._segmenters[track].poll():
+                        if track == "mic":
+                            self._held_mic.append((audio, ago, time.time()))
+                        else:
+                            self._emit(track, audio, ago)
+                except Exception as e:
+                    # 丟掉這一軌的緩衝，避免持續出錯時無限累積；同一軌只警告一次
+                    self._segmenters[track].reset()
+                    if track not in warned:
+                        warned.add(track)
+                        logger.warning(f"Segmenter error ({track}): {e}")
+            self._release_held_mic()
+
+    def _release_held_mic(self, force: bool = False):
+        """送出不必再等待的麥克風語句（呼叫端須持有 _seg_lock）
+
+        用喇叭開會時，麥克風會收到系統音訊的回音；轉錄端以「同時段系統音訊的文字」
+        判斷回音（echo_filter.py），所以系統那句必須先送出。兩軌的切點不一定在
+        同一次檢查中出現：系統音訊在麥克風這句結束前就已開始、但還沒送出的語音，
+        先等它送出（最多 MIC_HOLD_MAX_SEC 秒，避免對方一直說話時你的話遲遲不出現）。
+        """
+        now = time.time()
+        system = self._segmenters.get("system")
+        pending = system.pending_speech_ago if system else None
+        keep = []
+        for i, (audio, ago, held_at) in enumerate(self._held_mic):
+            waited = now - held_at
+            ago_now = ago + waited
+            end_ago = ago_now - len(audio) / self.TARGET_RATE
+            if (not force and waited < self.MIC_HOLD_MAX_SEC
+                    and pending is not None and pending > end_ago):
+                keep = self._held_mic[i:]      # 依序送出：後面的語句也一起等
+                break
+            self._emit("mic", audio, ago_now)
+        self._held_mic = keep
 
     def _reset_idle_clock(self):
         now = time.time()
@@ -502,15 +538,22 @@ class LocalAudioCapture:
         self._segmenters[track].feed(audio)
 
     def _finish_all(self):
-        """停止 / 暫停：把兩軌緩衝中剩下的語音送出"""
+        """停止 / 暫停：把兩軌緩衝中剩下的語音送出（系統音訊先，見 _release_held_mic）"""
         with self._seg_lock:
-            for track, seg in self._segmenters.items():
+            for track in ("system", "mic"):
+                seg = self._segmenters.get(track)
+                if seg is None:
+                    continue
                 try:
                     self._feed(track)
-                    for audio, ago in seg.finish():
-                        self._emit(track, audio, ago)
+                    finished = seg.finish()
                 except Exception as e:
                     logger.warning(f"Segmenter finish error ({track}): {e}")
+                    finished = []
+                if track == "mic":
+                    self._release_held_mic(force=True)
+                for audio, ago in finished:
+                    self._emit(track, audio, ago)
 
     def _emit(self, track: str, audio: np.ndarray, start_ago: float):
         speaker = self._my_name if track == "mic" else "系統音訊"

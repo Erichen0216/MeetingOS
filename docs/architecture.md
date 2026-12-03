@@ -103,6 +103,7 @@ graph TD
 │   ├── core/                  # 核心演算法 / 引擎，不依賴 FastAPI
 │   │   ├── local_audio.py     #   PyAudioWPatch 雙軌收音
 │   │   ├── segmenter.py       #   人聲偵測切句（Silero VAD）、重取樣至 16 kHz
+│   │   ├── echo_filter.py     #   喇叭回音過濾（麥克風收到的系統音訊）
 │   │   ├── audio_pipeline.py  #   asyncio queue + Faster-Whisper 推論
 │   │   ├── stt_quality_guard.py # Whisper 幻覺偵測
 │   │   ├── llm.py             #   LLM 供應商統一介面、摘要、糾錯、串流
@@ -147,6 +148,7 @@ graph TD
 2. **切片**：以 Silero VAD（faster-whisper 內建）判斷人聲，說完後停頓超過 `SILENCE_THRESHOLD_SEC`（預設 1.5 秒）即送出一句；連續說話超過 `MAX_CHUNK_DURATION_SEC`（預設 10 秒）時在換氣空檔切開，不重疊。沒有人聲的音訊直接丟棄。段落時間戳記為開口說話的時間。
 3. **STT**：`core/audio_pipeline.py` 以單一 worker 依序交由 Faster-Whisper 轉錄（Semaphore 確保 GPU 單一存取；實測兩軌同時轉錄不會更快，見 requirement.md §7.1）。中文或自動偵測時注入 `initial_prompt="以下是一段會議記錄對話，請務必使用繁體中文（台灣）輸出。"`。
 4. **品質檢查**：`core/stt_quality_guard.py` 過濾重複 n-gram、字數異常、靜音幻覺。
+   **喇叭回音**：`core/echo_filter.py` 比對麥克風語句與同時段的系統音訊文字，時間大半重疊且文字幾乎相同者視為喇叭回音、不記錄。為此收音端先送出系統音訊那句：同時段系統音訊還有未送出的語音時，麥克風那句最多暫緩 3 秒。
 5. **落地與推送**：`services/recording.py` 寫入 SQLite、經 `/ws/transcript` 廣播 `transcript` 事件，並在單一背景執行緒索引 ChromaDB（不阻塞事件迴圈）。
 6. **糾錯**：非同步呼叫 `Ollama` 修正錯字；若結果有效則更新 DB、覆寫 ChromaDB 索引並廣播 `transcript_correction`，前端附加 `✨` 提示。
 
