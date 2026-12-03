@@ -117,6 +117,8 @@ graph TD
 ├── scripts/
 │   ├── list_devices.py        # 列出本機音訊裝置 index（設定 MIC/LOOPBACK_DEVICE_INDEX 用）
 │   ├── convert_db_to_traditional.py # 一次性：既有逐字稿轉繁體 + 重建索引（預設預覽）
+│   ├── git-hooks/pre-commit   # 提交前個資 / 金鑰檢查（git config core.hooksPath scripts/git-hooks）
+│   ├── dev/check_private_files.py # 個資 / 金鑰檢查（hook 與 CI 共用）
 │   └── dev/check_ui_syntax.js # 檢查 frontend/index.html 內 JS 語法
 ├── experiments/               # Whisper VRAM / 併發 / 穩定性 / CPU vs GPU 實驗與結果
 ├── docs/
