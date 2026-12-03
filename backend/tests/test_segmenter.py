@@ -232,3 +232,80 @@ def test_no_padding_while_paused_or_track_closed(monkeypatch):
     cap._paused = False
     cap._pad_idle("mic")                                  # 麥克風軌沒有開
     assert cap._segmenters["mic"].buffered_sec == 0
+
+
+# ── 喇叭回音：系統音訊那句要先送出 ──────────────────
+
+def test_pending_speech_ago_tracks_unsent_speech():
+    seg = make()
+    feed_in_pieces(seg, silence(2))
+    assert seg.pending_speech_ago is None
+    feed_in_pieces(seg, speech(1.5))
+    assert seg.pending_speech_ago == pytest.approx(1.5, abs=0.05)
+    feed_in_pieces(seg, silence(2))                       # 停頓夠久 → 送出後就沒有待送的人聲
+    assert seg.pending_speech_ago is None
+
+
+def _echo_capture(monkeypatch, clock):
+    cap = _capture(monkeypatch, clock)
+    cap._mic_stream = object()
+    sent = []
+    cap.on_chunk = lambda track, audio, name, ago: sent.append((track, round(len(audio) / RATE, 1), ago))
+    return cap, sent
+
+
+def _tick(cap, clock, mic=None, system=None, sec=0.2):
+    """模擬切段執行緒的一次檢查：兩軌各送入 sec 秒"""
+    clock["t"] += sec
+    for track, audio in (("mic", mic), ("system", system)):
+        cap._segmenters[track].feed(audio if audio is not None else silence(sec, noise=0.0))
+        cap._last_data[track] = clock["t"]
+    cap._segment_tick(set())
+
+
+def test_mic_waits_for_overlapping_system_sentence(monkeypatch):
+    """麥克風那句先說完（回音較小聲，尾音被切掉），系統那句隨後才送出 → 系統先進佇列"""
+    clock = {"t": 1000.0}
+    cap, sent = _echo_capture(monkeypatch, clock)
+    talk = speech(3.0)
+    for i in range(0, len(talk), int(0.2 * RATE)):
+        piece = talk[i:i + int(0.2 * RATE)]
+        _tick(cap, clock, mic=piece * (i < 2.6 * RATE), system=piece)
+    for _ in range(10):                                   # 停頓 2 秒
+        _tick(cap, clock)
+    assert [t for t, _, _ in sent] == ["system", "mic"]
+    # 暫緩期間經過的時間要加回去：時間戳記仍是開口說話的時間
+    assert sent[1][2] == pytest.approx(sent[0][2], abs=0.35)
+
+
+def test_mic_is_not_held_when_system_is_silent(monkeypatch):
+    clock = {"t": 1000.0}
+    cap, sent = _echo_capture(monkeypatch, clock)
+    _tick(cap, clock, mic=speech(2.0), sec=2.0)
+    for _ in range(9):
+        _tick(cap, clock)
+    assert [t for t, _, _ in sent] == ["mic"]
+
+
+def test_mic_hold_is_bounded(monkeypatch):
+    """對方一直說話（沒有停頓）時，你的話最多只等 MIC_HOLD_MAX_SEC 秒"""
+    clock = {"t": 1000.0}
+    cap, sent = _echo_capture(monkeypatch, clock)
+    _tick(cap, clock, mic=speech(2.0), system=speech(2.0), sec=2.0)
+    ticks = 0
+    while not sent and ticks < 50:
+        _tick(cap, clock, system=speech(0.2))
+        ticks += 1
+    assert [t for t, _, _ in sent] == ["mic"]
+    assert ticks * 0.2 <= 1.5 + cap.MIC_HOLD_MAX_SEC + 0.3   # 停頓 1.5 秒 + 等待上限
+
+
+def test_stop_sends_system_before_held_mic(monkeypatch):
+    clock = {"t": 1000.0}
+    cap, sent = _echo_capture(monkeypatch, clock)
+    _tick(cap, clock, mic=speech(2.0), system=speech(2.0), sec=2.0)
+    for _ in range(9):
+        _tick(cap, clock, system=speech(0.2))             # 麥克風那句在等系統那句
+    assert sent == []
+    cap._finish_all()
+    assert [t for t, _, _ in sent] == ["system", "mic"]

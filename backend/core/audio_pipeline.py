@@ -21,6 +21,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from backend.config import Settings
+from backend.core.echo_filter import EchoFilter, normalize_text, ordered_match_ratio
 from backend.core.stt_quality_guard import STTQualityGuard
 from backend.core.zh_text import to_traditional_transcript
 
@@ -31,9 +32,10 @@ logger = logging.getLogger("meetingos.audio")
 _STOP = object()
 
 
-def _normalize_for_echo(text: str) -> str:
-    """只保留文字與數字（去除標點、空白），供 prompt 回聲比對"""
-    return "".join(ch for ch in text if ch.isalnum())
+# 本機雙軌錄音的 speaker_id（見 services/recording.py 的 on_local_audio_chunk）：
+# 麥克風轉錄若只是系統音訊從喇叭播出後被收到的回音，不記錄
+ECHO_REFERENCE_ID = "local_system"
+ECHO_TARGET_ID = "local_mic"
 
 
 def is_prompt_echo(segment_text: str, prompt: str,
@@ -44,15 +46,10 @@ def is_prompt_echo(segment_text: str, prompt: str,
     可涵蓋 Whisper 吐出 prompt 時漏字 / 改標點的變體，例如
     「請務必使用繁體中文）輸出。」。
     """
-    import difflib
-
-    seg = _normalize_for_echo(segment_text)
-    ref = _normalize_for_echo(prompt)
-    if len(seg) < min_len or not ref:
+    seg = normalize_text(segment_text)
+    if len(seg) < min_len:
         return False
-    matcher = difflib.SequenceMatcher(None, seg, ref, autojunk=False)
-    matched = sum(block.size for block in matcher.get_matching_blocks())
-    return matched / len(seg) >= threshold
+    return ordered_match_ratio(seg, normalize_text(prompt)) >= threshold
 
 
 @dataclass
@@ -217,6 +214,7 @@ class AudioPipeline:
         self.on_transcript = on_transcript  # async callback(TranscriptResult)
         self.transcriber = WhisperTranscriber(settings)
         self.quality_guard = STTQualityGuard()
+        self.echo_filter = EchoFilter()
         self._running = False
         self._meeting_start_time: float = 0.0
         self._paused_total: float = 0.0               # 已結束的暫停累計秒數
@@ -232,6 +230,7 @@ class AudioPipeline:
         self._meeting_start_time = time.time()
         self._paused_total = 0.0
         self._pause_started = None
+        self.echo_filter.reset()
         # 每場重新建立佇列：避免上一場未處理完的片段被算進這一場
         self._queue = asyncio.Queue()
         self._loop = loop or asyncio.get_event_loop()
@@ -353,6 +352,15 @@ class AudioPipeline:
 
             # 輸出一律繁體中文 + 全形標點（Whisper 即使有 initial_prompt 仍會輸出簡體）
             text = to_traditional_transcript(text.strip())
+
+            # 喇叭回音：麥克風收到的系統音訊（系統那句已先轉錄，見 echo_filter.py）
+            end = timestamp + len(audio) / 16000
+            if speaker_id == ECHO_REFERENCE_ID:
+                self.echo_filter.add_reference(timestamp, end, text)
+            elif speaker_id == ECHO_TARGET_ID and self.echo_filter.is_echo(timestamp, end, text):
+                logger.info(f"[{timestamp:.1f}s] Speaker echo of system audio dropped "
+                            f"({speaker_name}, {len(text)} chars)")
+                continue
 
             # 建構結果
             # timestamp 已在 push_chunk 換算為會議時間

@@ -79,13 +79,22 @@ class SpeechSegmenter:
         self.min_eval = int(0.3 * RATE)
         self._vad = vad_fn or silero_vad
         self._buf = np.zeros(0, dtype=np.float32)
+        self._speech_start: Optional[int] = None   # 緩衝區內尚未送出的人聲起點（上次 poll 的結果）
 
     @property
     def buffered_sec(self) -> float:
         return len(self._buf) / RATE
 
+    @property
+    def pending_speech_ago(self) -> Optional[float]:
+        """尚未送出的人聲從幾秒前開始；沒有則為 None（依上次 poll 的偵測結果）"""
+        if self._speech_start is None:
+            return None
+        return (len(self._buf) - self._speech_start) / RATE
+
     def reset(self):
         self._buf = np.zeros(0, dtype=np.float32)
+        self._speech_start = None
 
     def feed(self, audio: np.ndarray):
         if len(audio):
@@ -97,6 +106,7 @@ class SpeechSegmenter:
         start_ago_sec：這句開頭距離目前緩衝區結尾（≈ 現在）幾秒，供換算會議時間戳記。
         """
         out = []
+        self._speech_start = None
         while len(self._buf) >= self.min_eval:
             segs = self._vad(self._buf)
             n = len(self._buf)
@@ -119,6 +129,7 @@ class SpeechSegmenter:
             if start > 0:
                 # 人聲之前的靜音不必保留
                 self._buf = self._buf[start:].copy()
+            self._speech_start = segs[0][0] - start
             break
         return out
 
