@@ -136,11 +136,11 @@ async def _index_segment_async(segment: TranscriptSegment):
         logger.warning(f"RAG index error (non-fatal): {e}")
 
 
-def on_local_audio_chunk(track: str, audio, speaker_name: str):
+def on_local_audio_chunk(track: str, audio, speaker_name: str, start_ago: float = 0.0):
     """Local Audio Capture → Audio Pipeline 的橋接"""
     # track: "mic" 或 "system"
     speaker_id = f"local_{track}"
-    audio_pipeline.push_chunk(audio, speaker_id, speaker_name)
+    audio_pipeline.push_chunk(audio, speaker_id, speaker_name, start_ago)
 
 
 # ── Pipeline 生命週期 ─────────────────
@@ -185,6 +185,9 @@ async def _start_local_recording(body: dict = None) -> dict:
     loop = asyncio.get_event_loop()
     try:
         await loop.run_in_executor(None, audio_pipeline.transcriber.load)
+        # 人聲偵測模型（切段用）首次載入約 3 秒；先載好，第一句才不會延遲
+        from backend.core.segmenter import warmup_vad
+        await loop.run_in_executor(None, warmup_vad)
     except Exception as e:
         logger.error(f"Failed to load Whisper model: {e}")
         return {"error": "語音模型載入失敗，請確認設定中的 Whisper 模型與運算裝置（詳細原因見後端 log）", "ok": False}
@@ -326,7 +329,11 @@ async def _stop_local_recording() -> dict:
     if not local_audio or not local_audio.is_running:
         return {"error": "目前沒有在錄音", "ok": False}
 
-    local_audio.stop()
+    # 停止收音會等讀取執行緒結束（最多數秒）並對剩餘音訊做人聲偵測；放到 worker thread，
+    # 不阻塞事件迴圈。收音模組送出的最後片段（call_soon_threadsafe）會排在下面 pipeline
+    # 停止記號之前，最後一句不會遺失。
+    capture = local_audio
+    await asyncio.get_running_loop().run_in_executor(None, capture.stop)
     local_audio = None
 
     # 會議時長 = 實際錄音時間（不含暫停，與前端計時器一致）
