@@ -114,6 +114,27 @@ def normalize_punctuation(text: str) -> str:
     return _SPACE_AFTER_MID_PUNCT.sub(r"\1", text)
 
 
+# 字幕風格輸出（不加標點、以空白分隔停頓，例：Breeze-ASR-25）→ 加上標點
+_SPACE_BETWEEN_CJK = re.compile(rf"(?<={_CJK})\s+(?={_CJK})")
+_ENDS_WITH_PUNCT = re.compile(r"[，。、！？；：,.!?;:…」』）)]$")
+
+
+def punctuate_spaced(text: str) -> str:
+    """把「以空白分隔停頓、沒有標點」的文字加上標點
+
+    中文與中文之間的空白是停頓 → 「，」；結尾補「。」（以「嗎」結尾補「？」）。
+    中英文之間的空白是一般的字間空白（「那 GPT 拿到」），保留。
+    已有標點的文字只補結尾。
+    """
+    text = (text or "").strip()
+    if not text:
+        return text
+    text = _SPACE_BETWEEN_CJK.sub("，", text)
+    if not _ENDS_WITH_PUNCT.search(text):
+        text += "？" if text.endswith("嗎") else "。"
+    return text
+
+
 def to_traditional_transcript(text: str) -> str:
     """逐字稿專用：標點正規化 + 簡轉繁"""
     return to_traditional(normalize_punctuation(text))

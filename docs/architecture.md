@@ -145,8 +145,10 @@ graph TD
 
 ### 5.2 語音與 AI 即時糾錯管線
 1. **收音**：`core/local_audio.py` 以裝置原生取樣率擷取麥克風與 WASAPI loopback 兩軌；切段執行緒每 0.2 秒取走新資料，以 `core/segmenter.py` 轉 mono 並重取樣至 `16000Hz`（非整數倍取樣率如 44.1 kHz 用內插）。系統安靜時 loopback 不送資料，期間補上等長靜音，時間軸與實際時間一致。
-2. **切片**：以 Silero VAD（faster-whisper 內建）判斷人聲，說完後停頓超過 `SILENCE_THRESHOLD_SEC`（預設 1.5 秒）即送出一句；連續說話超過 `MAX_CHUNK_DURATION_SEC`（預設 10 秒）時在換氣空檔切開，不重疊。沒有人聲的音訊直接丟棄。段落時間戳記為開口說話的時間。
-3. **STT**：`core/audio_pipeline.py` 以單一 worker 依序交由 Faster-Whisper 轉錄（Semaphore 確保 GPU 單一存取；實測兩軌同時轉錄不會更快，見 requirement.md §7.1）。中文或自動偵測時注入 `initial_prompt="以下是一段會議記錄對話，請務必使用繁體中文（台灣）輸出。"`。
+2. **切片**：以 Silero VAD（faster-whisper 內建）判斷人聲，說完後停頓超過 `SILENCE_THRESHOLD_SEC`（預設 1.5 秒）即送出一句；連續說話超過 `MAX_CHUNK_DURATION_SEC`（預設 15 秒）時在換氣空檔切開，不重疊。沒有人聲的音訊直接丟棄。段落時間戳記為開口說話的時間。
+   **邊說邊出字**：還在說話的軌道每 1 秒把「到目前為止的這一句」交給轉錄端（`LocalAudioCapture.on_partial`，說話滿 1 秒才開始）。對方正在說話時不送麥克風的暫定片段（可能只是喇叭回音）。
+3. **STT**：`core/audio_pipeline.py` 以單一 worker 依序交由 Faster-Whisper 轉錄（Semaphore 確保 GPU 單一存取；實測兩軌同時轉錄不會更快，見 requirement.md §7.1）。預設模型 Breeze-ASR-25（台灣華語 / 中英夾雜微調，`MODEL_ALIASES` 固定模型庫版本）；一般 Whisper 模型在中文或自動偵測時注入 `initial_prompt="以下是一段會議記錄對話，請務必使用繁體中文（台灣）輸出。"`，Breeze 不注入（本身以繁體訓練，注入反而略降）。
+   **暫定文字**：暫定片段以 greedy 解碼轉錄，經 WebSocket 推送 `transcript_partial`（不寫入 DB）；正式語句一律優先，佇列中有正式語句時暫定片段排到後面；同一說話者只處理最新一份，這句已排入正式轉錄後，過時的暫定文字丟棄。這句最後沒有正式文字（雜音、回音）時推送空的 `transcript_partial` 讓畫面清除。前端每位說話者一行淡色斜體，收到該說話者的 `transcript` 時移除。
 4. **品質檢查**：`core/stt_quality_guard.py` 過濾重複 n-gram、字數異常、靜音幻覺。
    **喇叭回音**：`core/echo_filter.py` 比對麥克風語句與同時段的系統音訊文字，時間大半重疊且文字幾乎相同者視為喇叭回音、不記錄。為此收音端先送出系統音訊那句：同時段系統音訊還有未送出的語音時，麥克風那句最多暫緩 3 秒。
 5. **落地與推送**：`services/recording.py` 寫入 SQLite、經 `/ws/transcript` 廣播 `transcript` 事件，並在單一背景執行緒索引 ChromaDB（不阻塞事件迴圈）。
@@ -156,7 +158,7 @@ graph TD
 | 通道 | 用途 |
 | --- | --- |
 | REST `/api/*` | 會議、檔案、設定、錄音控制 |
-| WebSocket `/ws/transcript` | 即時逐字稿、糾錯、會議事件（server → client 推送） |
+| WebSocket `/ws/transcript` | 即時逐字稿（`transcript`）、暫定文字（`transcript_partial`）、糾錯、會議事件（server → client 推送） |
 | SSE `POST /api/chat`（`stream=true`） | AI 問答串流回覆 |
 
 ---

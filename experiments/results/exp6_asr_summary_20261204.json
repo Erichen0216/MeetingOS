@@ -1,0 +1,272 @@
+{
+ "date": "2026-12-04",
+ "gpu": "RTX 4050 Laptop 6 GB",
+ "compute_type": "int8_float16",
+ "method": "experiments/exp6_asr_accuracy.py 的做法；accuracy = 1 - MER（中文逐字、英文逐詞，忽略標點）",
+ "datasets": {
+  "ml-lecture": "generative-fusion-decoding/ml-lecture-2021-long test 前 2 堂（week10_1, week10_2，34.6 分鐘）",
+  "cv25_test": "OpenFormosa/common_voice_25_zh-TW test 隨機 300 句（seed 0）",
+  "formosa_test0": "MediaTek-Research/formosaspeech test 第 1 個 parquet 隨機 40 段（seed 0）"
+ },
+ "ml_lecture_models": [
+  {
+   "label": "small",
+   "beam": 5,
+   "max_chunk": 10.0,
+   "silence": 2.0,
+   "language": "auto",
+   "audio_min": 34.6,
+   "accuracy%": 80.94,
+   "RTF": 0.07,
+   "ms_per_seg": 530,
+   "lag_from_speech_start_p50": 10.5,
+   "lag_after_sent_p50": 0.42
+  },
+  {
+   "label": "medium",
+   "beam": 5,
+   "max_chunk": 10.0,
+   "silence": 2.0,
+   "language": "auto",
+   "audio_min": 34.6,
+   "accuracy%": 80.69,
+   "RTF": 0.168,
+   "ms_per_seg": 1263,
+   "lag_from_speech_start_p50": 11.0,
+   "lag_after_sent_p50": 0.87
+  },
+  {
+   "label": "large-v3",
+   "beam": 5,
+   "max_chunk": 10.0,
+   "silence": 2.0,
+   "language": "auto",
+   "audio_min": 34.6,
+   "accuracy%": 90.69,
+   "RTF": 0.161,
+   "ms_per_seg": 1209,
+   "lag_from_speech_start_p50": 11.3,
+   "lag_after_sent_p50": 1.22
+  },
+  {
+   "label": "turbo",
+   "beam": 5,
+   "max_chunk": 10.0,
+   "silence": 2.0,
+   "language": "auto",
+   "audio_min": 34.6,
+   "accuracy%": 89.27,
+   "RTF": 0.087,
+   "ms_per_seg": 655,
+   "lag_from_speech_start_p50": 10.7,
+   "lag_after_sent_p50": 0.64
+  },
+  {
+   "label": "breeze25-int8",
+   "beam": 5,
+   "max_chunk": 10.0,
+   "silence": 2.0,
+   "language": "auto",
+   "audio_min": 34.6,
+   "accuracy%": 94.71,
+   "RTF": 0.158,
+   "ms_per_seg": 1188,
+   "lag_from_speech_start_p50": 11.3,
+   "lag_after_sent_p50": 1.2
+  }
+ ],
+ "ml_lecture_breeze_tuning": [
+  {
+   "label": "breeze-zh",
+   "beam": 5,
+   "max_chunk": 10.0,
+   "silence": 2.0,
+   "language": "zh",
+   "audio_min": 34.6,
+   "accuracy%": 94.71,
+   "RTF": 0.252,
+   "ms_per_seg": 1897,
+   "lag_from_speech_start_p50": 12.1,
+   "lag_after_sent_p50": 1.98
+  },
+  {
+   "label": "breeze-max15",
+   "beam": 5,
+   "max_chunk": 15.0,
+   "silence": 2.0,
+   "language": "auto",
+   "audio_min": 34.6,
+   "accuracy%": 94.94,
+   "RTF": 0.237,
+   "ms_per_seg": 2733,
+   "lag_from_speech_start_p50": 17.9,
+   "lag_after_sent_p50": 2.84
+  },
+  {
+   "label": "breeze-max20",
+   "beam": 5,
+   "max_chunk": 20.0,
+   "silence": 2.0,
+   "language": "auto",
+   "audio_min": 34.6,
+   "accuracy%": 94.96,
+   "RTF": 0.243,
+   "ms_per_seg": 3761,
+   "lag_from_speech_start_p50": 24.1,
+   "lag_after_sent_p50": 4.0
+  },
+  {
+   "label": "breeze-m15-noprompt",
+   "beam": 5,
+   "max_chunk": 15.0,
+   "silence": 2.0,
+   "language": "auto",
+   "audio_min": 34.6,
+   "accuracy%": 95.25,
+   "RTF": 0.128,
+   "ms_per_seg": 1476,
+   "lag_from_speech_start_p50": 16.6,
+   "lag_after_sent_p50": 1.52
+  },
+  {
+   "label": "breeze-m15-ctx120",
+   "beam": 5,
+   "max_chunk": 15.0,
+   "silence": 2.0,
+   "language": "auto",
+   "audio_min": 34.6,
+   "accuracy%": 95.31,
+   "RTF": 0.137,
+   "ms_per_seg": 1580,
+   "lag_from_speech_start_p50": 16.7,
+   "lag_after_sent_p50": 1.62
+  },
+  {
+   "label": "breeze-m15-noinnervad",
+   "beam": 5,
+   "max_chunk": 15.0,
+   "silence": 2.0,
+   "language": "auto",
+   "audio_min": 34.6,
+   "accuracy%": 95.02,
+   "RTF": 0.13,
+   "ms_per_seg": 1499,
+   "lag_from_speech_start_p50": 16.6,
+   "lag_after_sent_p50": 1.54
+  },
+  {
+   "label": "breeze-m15-noprompt-noinnervad",
+   "beam": 5,
+   "max_chunk": 15.0,
+   "silence": 2.0,
+   "language": "auto",
+   "audio_min": 34.6,
+   "accuracy%": 95.29,
+   "RTF": 0.128,
+   "ms_per_seg": 1476,
+   "lag_from_speech_start_p50": 16.6,
+   "lag_after_sent_p50": 1.5
+  },
+  {
+   "label": "breeze-m15-noprompt-clean",
+   "beam": 5,
+   "max_chunk": 15.0,
+   "silence": 2.0,
+   "language": "auto",
+   "audio_min": 34.6,
+   "accuracy%": 95.25,
+   "RTF": 0.131,
+   "ms_per_seg": 1509,
+   "lag_from_speech_start_p50": 16.6,
+   "lag_after_sent_p50": 1.55
+  }
+ ],
+ "independent_sets": [
+  {
+   "label": "large-v3",
+   "audio_min": 18.5,
+   "accuracy%": 88.91,
+   "RTF": 0.383,
+   "set": "cv25_test",
+   "n": 300
+  },
+  {
+   "label": "large-v3",
+   "audio_min": 32.0,
+   "accuracy%": 77.12,
+   "RTF": 0.298,
+   "set": "formosa_test0",
+   "n": 40
+  },
+  {
+   "label": "turbo",
+   "audio_min": 18.5,
+   "accuracy%": 79.24,
+   "RTF": 0.268,
+   "set": "cv25_test",
+   "n": 300
+  },
+  {
+   "label": "turbo",
+   "audio_min": 32.0,
+   "accuracy%": 75.93,
+   "RTF": 0.157,
+   "set": "formosa_test0",
+   "n": 40
+  },
+  {
+   "label": "breeze25-int8",
+   "audio_min": 18.5,
+   "accuracy%": 91.34,
+   "RTF": 0.311,
+   "set": "cv25_test",
+   "n": 300
+  },
+  {
+   "label": "breeze25-int8",
+   "audio_min": 32.0,
+   "accuracy%": 80.33,
+   "RTF": 0.228,
+   "set": "formosa_test0",
+   "n": 40
+  },
+  {
+   "label": "breeze-noprompt",
+   "audio_min": 18.5,
+   "accuracy%": 91.47,
+   "RTF": 0.199,
+   "set": "cv25_test",
+   "n": 300
+  },
+  {
+   "label": "breeze-noprompt",
+   "audio_min": 32.0,
+   "accuracy%": 80.37,
+   "RTF": 0.151,
+   "set": "formosa_test0",
+   "n": 40
+  }
+ ],
+ "realtime_simulation_week10_1": {
+  "model": "breeze-asr-25",
+  "audio_min": 16.6,
+  "play_sec": 997.9,
+  "load_sec": 2.2,
+  "finals": 86,
+  "partials": 670,
+  "accuracy%": 95.02,
+  "sentences_with_partial": "84/86",
+  "partial_update_interval_p50": 1.15,
+  "partial_update_interval_p90": 1.37,
+  "final_after_speech_start_p50": 17.36,
+  "final_p90": 17.97,
+  "final_infer_ms_p50": 1539.9,
+  "partial_behind_speech_p50": 1.34,
+  "partial_behind_speech_p90": 1.98
+ },
+ "notes": [
+  "turbo / breeze 的 label 為模型資料夾名稱；breeze25-int8 = phate334/Breeze-ASR-25-int8-CT2",
+  "breeze-zh、breeze-max15/20 與獨立測試的 breeze25-int8 仍帶程式原本的中文提示詞；noprompt 版本不帶（目前設定）",
+  "部分調參與其他測試同時佔用 GPU，RTF / 延遲以 *-clean 與即時模擬為準"
+ ]
+}

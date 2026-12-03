@@ -77,3 +77,19 @@ def test_normalize_punctuation(raw, expected):
 
 def test_transcript_pipeline():
     assert to_traditional_transcript("这个方案,我们下周讨论") == "這個方案，我們下週討論"
+
+
+# ── 字幕風格輸出補標點（Breeze-ASR-25）────────────
+
+@pytest.mark.parametrize("raw, expected", [
+    ("接下來會出現的是什麼 舉例來說 假設有一個句子", "接下來會出現的是什麼，舉例來說，假設有一個句子。"),
+    ("那 gpt 拿到這一筆資料的時候 它會做什麼", "那 gpt 拿到這一筆資料的時候，它會做什麼。"),   # 中英之間的空白保留
+    ("應該是 4 個啦 4 個作業", "應該是 4 個啦 4 個作業。"),                                     # 數字旁的空白保留
+    ("你們有問題嗎", "你們有問題嗎？"),
+    ("好，我們開始。", "好，我們開始。"),                                                       # 已有標點不重複加
+    ("OK", "OK。"),
+    ("", ""),
+])
+def test_punctuate_spaced(raw, expected):
+    from backend.core.zh_text import punctuate_spaced
+    assert punctuate_spaced(raw) == expected

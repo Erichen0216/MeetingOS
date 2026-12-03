@@ -92,6 +92,16 @@ class SpeechSegmenter:
             return None
         return (len(self._buf) - self._speech_start) / RATE
 
+    def pending_audio(self) -> Optional[Tuple[np.ndarray, float]]:
+        """還在說、尚未送出的這一句：(audio, start_ago_sec)；沒有則 None
+
+        供「邊說邊出字」的暫定文字使用。poll() 遇到未說完的語句時已把緩衝區開頭
+        裁到這句的起點（含 preroll），所以整個緩衝區就是這一句。
+        """
+        if self._speech_start is None:
+            return None
+        return self._buf.copy(), len(self._buf) / RATE
+
     def reset(self):
         self._buf = np.zeros(0, dtype=np.float32)
         self._speech_start = None

@@ -385,6 +385,8 @@
   .seg-time { font-size: 10px; color: var(--text-muted); font-variant-numeric: tabular-nums; min-width: 44px; padding-top: 2px; }
   .seg-speaker { font-size: 11px; font-weight: 700; color: var(--accent2); min-width: 52px; }
   .seg-text { font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
+  /* 暫定文字（還在說的這一句；說完後由正式文字取代） */
+  .seg.partial .seg-text, .sub-line.partial .sub-text { opacity: 0.6; font-style: italic; }
 
   /* Source selector (F5a) */
   .source-list { display: flex; flex-direction: column; gap: 6px; }
@@ -1315,8 +1317,12 @@ function scheduleReconnect() {
 function handleWSMessage(data) {
   switch (data.type) {
     case 'transcript':
+      if (data.segment.speaker_id != null) removePartials(data.segment.speaker_id);
       addSubtitleLine(data.segment);
       addTranscriptSegment(data.segment);
+      break;
+    case 'transcript_partial':
+      showPartial(data);
       break;
     case 'transcript_correction':
       updateSubtitleLine(data.segment_id, data.text);
@@ -1389,7 +1395,7 @@ function addSubtitleLine(segment) {
     <span class="sub-speaker s${colorIdx}">${segment.speaker_name}</span>
     <span class="sub-text">${segment.text}</span>
   `;
-  scroll.appendChild(line);
+  scroll.insertBefore(line, scroll.querySelector('.partial'));   // 暫定文字固定在最下方
 
   // 保持最多 50 行
   while (scroll.children.length > 50) {
@@ -1418,7 +1424,57 @@ function addTranscriptSegment(segment) {
     <span class="seg-speaker">${segment.speaker_name}</span>
     <span class="seg-text">${segment.text}</span>
   `;
-  area.appendChild(seg);
+  area.insertBefore(seg, area.querySelector('.partial'));        // 暫定文字固定在最下方
+  area.scrollTop = area.scrollHeight;
+}
+
+// ── 暫定文字（邊說邊出字）──────────────────────
+// 每位說話者最多一行，以 speaker_id 區分；收到這位說話者的正式文字時移除
+function findPartial(container, speakerId) {
+  return [...container.querySelectorAll('.partial')].find(el => el.dataset.speaker === speakerId) || null;
+}
+
+function removePartials(speakerId) {
+  for (const id of ['subtitleScroll', 'transcriptArea']) {
+    const c = document.getElementById(id);
+    if (!c) continue;
+    c.querySelectorAll('.partial').forEach(el => {
+      if (speakerId === undefined || el.dataset.speaker === speakerId) el.remove();
+    });
+  }
+}
+
+function showPartial(data) {
+  if (!data.text) { removePartials(data.speaker_id); return; }   // 這句最後沒有正式文字
+
+  const scroll = document.getElementById('subtitleScroll');
+  let line = findPartial(scroll, data.speaker_id);
+  if (!line) {
+    const placeholder = scroll.querySelector('.sub-line[style]');
+    if (placeholder) placeholder.remove();
+    line = document.createElement('div');
+    line.className = 'sub-line partial';
+    line.dataset.speaker = data.speaker_id;
+    line.innerHTML = `<span class="sub-time"></span><span class="sub-speaker s${getSpeakerColor(data.speaker_name)}"></span><span class="sub-text"></span>`;
+    line.querySelector('.sub-speaker').textContent = data.speaker_name;
+    scroll.appendChild(line);
+  }
+  line.querySelector('.sub-time').textContent = formatTimestamp(data.timestamp);
+  line.querySelector('.sub-text').textContent = data.text;
+  scroll.scrollTop = scroll.scrollHeight;
+  if (!subtitleVisible && recording) toggleSubtitle();
+
+  const area = document.getElementById('transcriptArea');
+  let seg = findPartial(area, data.speaker_id);
+  if (!seg) {
+    seg = document.createElement('div');
+    seg.className = 'seg partial';
+    seg.dataset.speaker = data.speaker_id;
+    seg.innerHTML = `<span class="seg-time">…</span><span class="seg-speaker"></span><span class="seg-text"></span>`;
+    seg.querySelector('.seg-speaker').textContent = data.speaker_name;
+    area.appendChild(seg);
+  }
+  seg.querySelector('.seg-text').textContent = data.text;
   area.scrollTop = area.scrollHeight;
 }
 
@@ -1482,6 +1538,7 @@ function onMeetingStart(data) {
 }
 
 function onMeetingStop(data) {
+  removePartials();
   if (recording) {
     stopRecord();
   }
@@ -1724,6 +1781,9 @@ async function startLocalRec() {
     document.getElementById('sysStatusText').textContent = '系統執行中';
   }
 
+  // 第一次使用某個語音模型時要下載（大模型約 1.6 GB），開始錄音可能要等幾分鐘
+  const loadingHint = setTimeout(
+    () => toast('⏳ 語音模型載入中…第一次使用需要下載模型，可能要幾分鐘，請稍候'), 3000);
   try {
     const r = await fetch('/api/local-recording/start', {
       method: 'POST',
@@ -1739,6 +1799,8 @@ async function startLocalRec() {
   } catch (e) {
     toast('❌ 錄製失敗：' + e.message, 'error');
     return;
+  } finally {
+    clearTimeout(loadingHint);
   }
 
   toggleRecord();
@@ -2866,14 +2928,18 @@ async function loadSettings() {
         ['cpu', '🖥 CPU (省 VRAM)'],
         ['cuda', '⚡ GPU (CUDA)'],
       ])}
-      ${sSelect('whisper_model', '模型大小', s.whisper_model, [
-        ['tiny', 'Tiny (最快)'],
-        ['base', 'Base'],
-        ['small', 'Small (推薦)'],
+      ${sSelect('whisper_model', '模型', s.whisper_model, [
+        ['breeze-asr-25', 'Breeze-ASR-25（台灣中文、中英夾雜，最準；需 GPU，首次下載約 1.6 GB）'],
+        ['large-v3', 'Large-v3（需 GPU）'],
         ['medium', 'Medium'],
-        ['large-v3', 'Large-v3 (最準)'],
+        ['small', 'Small（沒有 NVIDIA 顯示卡時使用）'],
+        ['base', 'Base'],
+        ['tiny', 'Tiny (最快)'],
       ])}
+      ${sField('whisper_initial_prompt', '專有名詞提示（下次錄音生效）', s.whisper_initial_prompt, 'text')}
+      <div style="font-size:10px;color:var(--text-muted);margin:-4px 0 8px">填入會議中常出現、容易聽錯的名詞，以頓號分隔，例如：ChatGPT、自然語言處理、DNN</div>
       ${sSelect('whisper_compute_type', '精度', s.whisper_compute_type, [
+        ['int8_float16', 'INT8 + FP16（GPU 推薦，省 VRAM）'],
         ['int8', 'INT8 (CPU 推薦)'],
         ['float16', 'FP16 (GPU 推薦)'],
         ['float32', 'FP32 (最精確)'],
@@ -2946,9 +3012,11 @@ async function loadSettings() {
 }
 
 function sField(key, label, value, type) {
+  // 值放進 HTML 屬性：跳脫引號等字元（例：專有名詞提示裡的 "）
+  const safe = String(value || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   return `<div class="s-row">
     <label class="s-label">${label}</label>
-    <input class="modal-input" data-key="${key}" type="${type}" value="${value || ''}" style="margin-bottom:0;">
+    <input class="modal-input" data-key="${key}" type="${type}" value="${safe}" style="margin-bottom:0;">
   </div>`;
 }
 
@@ -3041,11 +3109,12 @@ async function saveSettings() {
     <label style="font-size:11px;color:var(--accent2);font-weight:600;text-transform:uppercase;letter-spacing:1px">🎙 Whisper</label>
     <div style="display:flex;gap:8px;margin-top:6px">
       <select id="sWhisperModel" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
-        <option value="tiny">tiny</option>
-        <option value="base">base</option>
-        <option value="small" selected>small</option>
-        <option value="medium">medium</option>
+        <option value="breeze-asr-25">Breeze-ASR-25（最準，需 GPU）</option>
         <option value="large-v3">large-v3</option>
+        <option value="medium">medium</option>
+        <option value="small">small（無 GPU）</option>
+        <option value="base">base</option>
+        <option value="tiny">tiny</option>
       </select>
       <select id="sWhisperLang" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
         <option value="zh">中文</option>
@@ -3178,7 +3247,7 @@ async function loadModalSettings() {
     document.getElementById('sLlmApiKey').value = d.llm_api_key || '';
     document.getElementById('sLlmBaseUrl').value = d.llm_base_url || '';
     document.getElementById('sLlmModel').value = d.llm_model || '';
-    document.getElementById('sWhisperModel').value = d.whisper_model || 'small';
+    document.getElementById('sWhisperModel').value = d.whisper_model || 'breeze-asr-25';
     document.getElementById('sWhisperLang').value = d.whisper_language || 'zh';
     document.getElementById('sSilenceSec').value = d.silence_threshold_sec || 3.0;
     document.getElementById('sMaxChunkSec').value = d.max_chunk_duration_sec || 20.0;

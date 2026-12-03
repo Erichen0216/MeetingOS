@@ -246,6 +246,19 @@ def test_pending_speech_ago_tracks_unsent_speech():
     assert seg.pending_speech_ago is None
 
 
+def test_pending_audio_is_the_unsent_sentence():
+    seg = make()
+    feed_in_pieces(seg, silence(2))
+    assert seg.pending_audio() is None
+    feed_in_pieces(seg, speech(1.5))
+    audio, ago = seg.pending_audio()
+    assert ago == pytest.approx(len(audio) / RATE)
+    assert 1.5 <= ago <= 1.5 + 0.3 + 0.05                  # 這句 + 開頭保留的 preroll
+    assert np.abs(audio[-RATE:]).max() > 0.2               # 結尾是正在說的聲音
+    feed_in_pieces(seg, silence(2))                        # 送出後就沒有暫定的語句
+    assert seg.pending_audio() is None
+
+
 def _echo_capture(monkeypatch, clock):
     cap = _capture(monkeypatch, clock)
     cap._mic_stream = object()
@@ -309,3 +322,63 @@ def test_stop_sends_system_before_held_mic(monkeypatch):
     assert sent == []
     cap._finish_all()
     assert [t for t, _, _ in sent] == ["system", "mic"]
+
+
+# ── 邊說邊出字：暫定片段 ──────────────────────
+
+def _partial_capture(monkeypatch, clock):
+    cap, sent = _echo_capture(monkeypatch, clock)
+    partials = []
+    cap.on_partial = lambda track, audio, name, ago: partials.append(
+        (track, name, round(len(audio) / RATE, 1), round(ago, 1)))
+    return cap, sent, partials
+
+
+def _talk(cap, clock, sec, mic=False, system=False):
+    talk = speech(sec)
+    step = int(0.2 * RATE)
+    for i in range(0, len(talk), step):
+        piece = talk[i:i + step]
+        _tick(cap, clock, mic=piece if mic else None, system=piece if system else None)
+
+
+def test_partial_is_sent_about_every_second_while_talking(monkeypatch):
+    clock = {"t": 1000.0}
+    cap, sent, partials = _partial_capture(monkeypatch, clock)
+    _talk(cap, clock, 4.0, mic=True)
+    assert sent == []                                     # 還沒說完：沒有正式語句
+    assert [p[0] for p in partials] == ["mic"] * len(partials)
+    assert 3 <= len(partials) <= 4                        # 說了 1 秒以後，約每秒一次
+    lengths = [p[2] for p in partials]
+    assert lengths == sorted(lengths)                     # 每次都是到目前為止的整句
+    assert all(p[3] == pytest.approx(p[2], abs=0.05) for p in partials)
+    assert partials[0][1] == "我"
+    for _ in range(10):                                   # 說完、停頓 → 正式送出，不再有暫定片段
+        _tick(cap, clock)
+    n = len(partials)
+    assert [t for t, _, _ in sent] == ["mic"]
+    for _ in range(10):
+        _tick(cap, clock)
+    assert len(partials) == n
+
+
+def test_no_partial_in_the_first_second(monkeypatch):
+    clock = {"t": 1000.0}
+    cap, sent, partials = _partial_capture(monkeypatch, clock)
+    _talk(cap, clock, 0.6, system=True)
+    assert partials == []
+
+
+def test_mic_partial_is_suppressed_while_system_is_talking(monkeypatch):
+    """對方正在說：麥克風可能只是喇叭回音，只送系統音訊的暫定片段"""
+    clock = {"t": 1000.0}
+    cap, sent, partials = _partial_capture(monkeypatch, clock)
+    _talk(cap, clock, 3.0, mic=True, system=True)
+    assert partials and {p[0] for p in partials} == {"system"}
+
+
+def test_no_partials_without_callback(monkeypatch):
+    clock = {"t": 1000.0}
+    cap, sent = _echo_capture(monkeypatch, clock)
+    _talk(cap, clock, 3.0, mic=True)                      # 未設定 on_partial：不出錯
+    assert sent == []

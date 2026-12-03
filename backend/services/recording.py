@@ -16,7 +16,7 @@ from datetime import datetime
 from backend.config import load_settings
 from backend.db.database import get_session
 from backend.db.models import Meeting, TranscriptSegment
-from backend.core.audio_pipeline import AudioPipeline, TranscriptResult
+from backend.core.audio_pipeline import AudioPipeline, PartialTranscript, TranscriptResult
 from backend.core.local_audio import LocalAudioCapture
 from backend.api import transcript as transcript_api
 
@@ -87,6 +87,20 @@ async def on_transcript(result: TranscriptResult):
         asyncio.create_task(_async_correct_transcript(seg_id, current_meeting_id, result.text))
 
 
+async def on_partial(partial: PartialTranscript):
+    """還在說的這一句的暫定文字：只廣播到畫面，不寫入資料庫（說完後由正式文字取代）"""
+    if not current_meeting_id:
+        return
+    await transcript_api.broadcast_transcript({
+        "type": "transcript_partial",
+        "meeting_id": current_meeting_id,
+        "speaker_id": str(partial.speaker_id),
+        "speaker_name": partial.speaker_name,
+        "text": partial.text,          # 空字串 = 清除這位說話者的暫定文字
+        "timestamp": partial.timestamp,
+    })
+
+
 async def _async_correct_transcript(seg_id: int, meeting_id: str, original_text: str):
     from backend.core.llm import correct_transcript_async
 
@@ -143,12 +157,17 @@ def on_local_audio_chunk(track: str, audio, speaker_name: str, start_ago: float 
     audio_pipeline.push_chunk(audio, speaker_id, speaker_name, start_ago)
 
 
+def on_local_audio_partial(track: str, audio, speaker_name: str, start_ago: float = 0.0):
+    """還沒說完的這一句 → 產生暫定文字（邊說邊出字）"""
+    audio_pipeline.push_partial(audio, f"local_{track}", speaker_name, start_ago)
+
+
 # ── Pipeline 生命週期 ─────────────────
 
 def init_pipeline():
     """App 啟動時建立 Audio Pipeline（尚未載入模型）"""
     global audio_pipeline
-    audio_pipeline = AudioPipeline(settings, on_transcript=on_transcript)
+    audio_pipeline = AudioPipeline(settings, on_transcript=on_transcript, on_partial=on_partial)
 
 
 async def shutdown_pipeline():
@@ -182,6 +201,9 @@ async def _start_local_recording(body: dict = None) -> dict:
 
     # 首次錄音需 import + 載入 Whisper（約 10 秒以上）；放到 worker thread，
     # 避免期間整個後端（含 /api/status、WebSocket）停止回應
+    # 專有名詞提示在設定面板修改後，下次開始錄音即生效（不必重啟）
+    audio_pipeline.settings.whisper_initial_prompt = load_settings().whisper_initial_prompt
+
     loop = asyncio.get_event_loop()
     try:
         await loop.run_in_executor(None, audio_pipeline.transcriber.load)
@@ -217,7 +239,7 @@ async def _start_local_recording(body: dict = None) -> dict:
 
     # 啟動本機錄音
     fresh_settings = load_settings()
-    local_audio = LocalAudioCapture(on_chunk=on_local_audio_chunk)
+    local_audio = LocalAudioCapture(on_chunk=on_local_audio_chunk, on_partial=on_local_audio_partial)
 
     # 處理前端傳來的參數（如果是 -1 或 None 就使用設定檔的預設值）
     mic_idx = body.get("mic_index")

@@ -60,7 +60,7 @@ jobs:
         run: |
           case "${{ matrix.test-group }}" in
             audio)
-              pytest backend/tests/test_audio_pipeline.py backend/tests/test_segmenter.py backend/tests/test_echo_filter.py -v --tb=short --cov=backend.core.audio_pipeline --cov=backend.core.stt_quality_guard --cov=backend.core.segmenter --cov=backend.core.echo_filter --cov-report=html
+              pytest backend/tests/test_audio_pipeline.py backend/tests/test_segmenter.py backend/tests/test_echo_filter.py backend/tests/test_partial_transcript.py backend/tests/test_whisper_model.py -v --tb=short --cov=backend.core.audio_pipeline --cov=backend.core.stt_quality_guard --cov=backend.core.segmenter --cov=backend.core.echo_filter --cov-report=html
               ;;
             llm)
               pytest backend/tests/test_llm.py backend/tests/test_zh_text.py -v --tb=short --cov=backend.core.llm --cov=backend.core.zh_text --cov-report=html

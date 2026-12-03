@@ -62,16 +62,23 @@ class LocalAudioCapture:
     SEGMENT_INTERVAL_SEC = 0.2  # 切段判斷（人聲偵測）的執行間隔
     IDLE_GAP_SEC = 0.3          # 超過這麼久沒收到資料 → 視為靜音並補上（見 _pad_idle）
     MIC_HOLD_MAX_SEC = 3.0      # 麥克風語句等待同時段系統音訊語句先送出的上限（見 _release_held_mic）
+    PARTIAL_INTERVAL_SEC = 1.0  # 還在說話時，每隔多久送出一次暫定片段（邊說邊出字）
+    PARTIAL_MIN_SEC = 1.0       # 這句至少說了多久才送暫定片段（太短辨識不出內容）
 
-    def __init__(self, on_chunk: Optional[Callable] = None):
+    def __init__(self, on_chunk: Optional[Callable] = None,
+                 on_partial: Optional[Callable] = None):
         """
         on_chunk(track: str, audio: np.ndarray, speaker_name: str, start_ago: float)
           track: "mic" 或 "system"
           audio: float32 numpy array, 16kHz mono（一句話，以停頓為界）
           speaker_name: 說話者名稱
           start_ago: 這句開頭距離現在幾秒（換算會議時間戳記用）
+        on_partial(track, audio, speaker_name, start_ago)：參數同上，audio 是還沒說完的
+          這一句（到目前為止）。只用來顯示暫定文字，這句說完後仍會以 on_chunk 送出。
         """
         self.on_chunk = on_chunk
+        self.on_partial = on_partial
+        self._last_partial = {"mic": 0.0, "system": 0.0}   # 受 _seg_lock 保護
         settings = load_settings()
         self.silence_threshold = settings.silence_threshold_sec
         self.max_chunk_sec = settings.max_chunk_duration_sec
@@ -461,6 +468,33 @@ class LocalAudioCapture:
                         warned.add(track)
                         logger.warning(f"Segmenter error ({track}): {e}")
             self._release_held_mic()
+            self._emit_partials()
+
+    def _emit_partials(self):
+        """還在說話的軌道，每 PARTIAL_INTERVAL_SEC 秒送出一次到目前為止的這一句
+        （呼叫端須持有 _seg_lock）"""
+        if not self.on_partial:
+            return
+        now = time.time()
+        system = self._segmenters.get("system")
+        for track in ("system", "mic"):
+            seg = self._segmenters.get(track)
+            if seg is None or now - self._last_partial[track] < self.PARTIAL_INTERVAL_SEC:
+                continue
+            pending = seg.pending_audio()
+            if pending is None or pending[1] < self.PARTIAL_MIN_SEC:
+                continue
+            if track == "mic" and system is not None and system.pending_speech_ago is not None:
+                # 對方正在說：麥克風收到的可能只是喇叭回音。暫定文字無法做回音比對
+                # （對方那句還沒轉錄），先不顯示；說完後的正式文字仍會經過回音過濾
+                continue
+            self._last_partial[track] = now
+            audio, ago = pending
+            speaker = self._my_name if track == "mic" else "系統音訊"
+            try:
+                self.on_partial(track, audio, speaker, ago)
+            except Exception as e:
+                logger.warning(f"Partial callback error ({track}): {e}")
 
     def _release_held_mic(self, force: bool = False):
         """送出不必再等待的麥克風語句（呼叫端須持有 _seg_lock）

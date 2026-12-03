@@ -24,13 +24,15 @@ import numpy as np
 from backend.config import Settings
 from backend.core.echo_filter import EchoFilter, normalize_text, ordered_match_ratio
 from backend.core.stt_quality_guard import STTQualityGuard
-from backend.core.zh_text import to_traditional_transcript
+from backend.core.zh_text import punctuate_spaced, to_traditional_transcript
 
 logger = logging.getLogger("meetingos.audio")
 
 
 # 佇列終止記號：stop(drain=True) 送入，worker 處理完它之前的片段後結束
 _STOP = object()
+# 「有新的暫定片段」記號：暫定片段本身存在 AudioPipeline._partials（每位說話者只留最新一份）
+_PARTIAL = object()
 
 
 # 本機雙軌錄音的 speaker_id（見 services/recording.py 的 on_local_audio_chunk）：
@@ -84,6 +86,38 @@ class TranscriptResult:
     inference_ms: float
 
 
+@dataclass
+class PartialTranscript:
+    """還在說的這一句的暫定文字（邊說邊出字；不寫入資料庫，說完後由正式文字取代）
+
+    text 為空字串代表「清除這位說話者的暫定文字」（這句最後沒有產生正式文字，
+    例如被判定為回音或雜音）。
+    """
+    speaker_id: str
+    speaker_name: str
+    text: str
+    timestamp: float
+
+
+# 具名模型：設定值 → (HuggingFace 模型庫, 固定版本)
+# 這些模型以字幕風格輸出：不加標點、以空白分隔停頓（轉錄後由 punctuate_spaced 補上標點）
+# Breeze-ASR-25（聯發科，Whisper large-v2 針對台灣華語、中英夾雜微調）的 CTranslate2 int8 版本。
+# 實測（2026-12-04，程式實際的切句方式）：台大 ML 課程 94.7%、Common Voice 台灣中文 91.3%，
+# 兩者皆優於 large-v3（90.7% / 88.9%）；速度與 large-v3 相同。
+# 固定版本：模型庫日後若被更新或替換，不會自動改用未驗證過的檔案。
+MODEL_ALIASES = {
+    "breeze-asr-25": ("phate334/Breeze-ASR-25-int8-CT2", "94e2fbe7140d7b8094e47352ad0e8a338c4317c6"),  # pragma: allowlist secret（模型庫的公開 commit 版本，不是金鑰）
+}
+
+# 大模型在 CPU 上跟不上即時轉錄（每秒語音需要超過 1 秒運算）；
+# 改用 CPU 時一律換成 small
+_CPU_MODEL = "small"
+
+
+def _is_large_model(name: str) -> bool:
+    return name in MODEL_ALIASES or "large" in name
+
+
 class WhisperTranscriber:
     """
     faster-whisper 封裝。
@@ -95,28 +129,39 @@ class WhisperTranscriber:
         self._model = None
         self._lock = threading.Semaphore(1)  # GPU 單一存取
         self._loaded = False
+        self._model_name: Optional[str] = None   # 實際載入的模型（CPU 時可能改用 small）
 
     def load(self):
         """懶載入 Whisper 模型"""
         if self._loaded:
             return
         from faster_whisper import WhisperModel
-        logger.info(f"Loading faster-whisper {self.settings.whisper_model} "
-                     f"(device={self.settings.whisper_device}, "
-                     f"compute={self.settings.whisper_compute_type})")
+        name = self.settings.whisper_model
+        device = self.settings.whisper_device
+        if device == "cpu" and _is_large_model(name):
+            logger.warning(f"{name} is too slow for real-time transcription on CPU; using {_CPU_MODEL}.")
+            name = _CPU_MODEL
+        repo, revision = MODEL_ALIASES.get(name, (name, None))
+        logger.info(f"Loading faster-whisper {name} "
+                     f"(device={device}, compute={self.settings.whisper_compute_type}); "
+                     f"first use of a model downloads it (large models ~1.6 GB)")
         try:
             self._model = WhisperModel(
-                self.settings.whisper_model,
-                device=self.settings.whisper_device,
+                repo,
+                revision=revision,
+                device=device,
                 compute_type=self.settings.whisper_compute_type,
             )
+            self._model_name = name
         except Exception as e:
-            if self.settings.whisper_device == "cpu":
+            if device == "cpu":
                 raise
             # 預設 cuda；沒有 NVIDIA 顯示卡 / CUDA 時改用 CPU，避免第一次使用就無法錄音
-            logger.warning(f"Failed to load Whisper on {self.settings.whisper_device} ({e}); "
-                           f"falling back to CPU (int8).")
-            self._model = WhisperModel(self.settings.whisper_model, device="cpu", compute_type="int8")
+            cpu_name = _CPU_MODEL if _is_large_model(name) else name
+            logger.warning(f"Failed to load Whisper on {device} ({e}); "
+                           f"falling back to CPU (int8, {cpu_name}).")
+            self._model = WhisperModel(cpu_name, device="cpu", compute_type="int8")
+            self._model_name = cpu_name
         self._loaded = True
         logger.info("Whisper model loaded.")
 
@@ -133,22 +178,29 @@ class WhisperTranscriber:
         langs = [l.strip() for l in raw.split(",") if l.strip()]
         return langs if langs else [None]
 
-    def _transcribe_single(self, audio: np.ndarray,
-                           language: str | None) -> tuple[str, float, str]:
-        """單一語言轉錄，回傳 (text, avg_logprob, detected_language)"""
+    def _transcribe_single(self, audio: np.ndarray, language: str | None,
+                           fast: bool = False) -> tuple[str, float, str]:
+        """單一語言轉錄，回傳 (text, avg_logprob, detected_language)
+
+        fast=True：暫定文字用的 greedy 解碼。實測（Breeze-ASR-25，RTX 4050）只比 beam search
+        快 10～20%（2 秒語音約 0.7 秒、10 秒約 1.2 秒）：時間主要花在逐字解碼，
+        與 beam 寬度關係不大。正式文字一律用 beam search。
+        """
         prompt = self.settings.whisper_initial_prompt or ""
-        if "zh" in str(language) or str(language) == "None":
+        # Breeze-ASR-25 本身以繁體中文訓練，不需要（實測加了反而略降：95.25% → 94.94%）
+        if (("zh" in str(language) or str(language) == "None")
+                and self._model_name not in MODEL_ALIASES):
             # 強制繁體中文的魔法咒語
             prompt = "以下是一段會議記錄對話，請務必使用繁體中文（台灣）輸出。" + prompt
             
         prompt = prompt if prompt else None
 
+        decoding = (dict(beam_size=1, best_of=1) if fast
+                    else dict(beam_size=5, best_of=3, patience=1.5))
         segments, info = self._model.transcribe(
             audio,
             language=language,
-            beam_size=5,
-            best_of=3,
-            patience=1.5,
+            **decoding,
             initial_prompt=prompt,
             vad_filter=True,
             vad_parameters=dict(
@@ -170,6 +222,8 @@ class WhisperTranscriber:
             text_parts.append(seg.text)
             log_probs.append(seg.avg_logprob)
         text = " ".join(text_parts).strip()
+        if self._model_name in MODEL_ALIASES:
+            text = punctuate_spaced(text)
         avg_lp = sum(log_probs) / len(log_probs) if log_probs else -float("inf")
         detected = info.language or language or "zh"
         return text, avg_lp, detected
@@ -205,6 +259,13 @@ class WhisperTranscriber:
         finally:
             self._lock.release()
 
+    def transcribe_fast(self, audio: np.ndarray) -> tuple[str, float, str]:
+        """暫定文字用的快速轉錄（只用第一個語言設定、greedy 解碼）"""
+        if not self._loaded:
+            self.load()
+        with self._lock:
+            return self._transcribe_single(audio, self._parse_languages()[0], fast=True)
+
     def unload(self):
         """釋放模型"""
         if self._model:
@@ -229,9 +290,11 @@ class AudioPipeline:
     """
 
     def __init__(self, settings: Settings, 
-                 on_transcript: Optional[Callable] = None):
+                 on_transcript: Optional[Callable] = None,
+                 on_partial: Optional[Callable] = None):
         self.settings = settings
         self.on_transcript = on_transcript  # async callback(TranscriptResult)
+        self.on_partial = on_partial        # async callback(PartialTranscript)；None = 不做暫定文字
         self.transcriber = WhisperTranscriber(settings)
         self.quality_guard = STTQualityGuard()
         self.echo_filter = EchoFilter()
@@ -242,6 +305,11 @@ class AudioPipeline:
         self._queue: asyncio.Queue = asyncio.Queue()
         self._worker_task: Optional[asyncio.Task] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        # 暫定文字狀態（只在事件迴圈執行緒存取）
+        self._partials: dict = {}        # speaker_id → ((audio, speaker_id, name, 會議時間), 擷取時的 final 序號)
+        self._final_seq: dict = {}       # speaker_id → 已排入佇列的正式語句數
+        self._finals_waiting = 0         # 佇列中還沒處理的正式語句數
+        self._partial_shown: set = set() # 畫面上目前有暫定文字的 speaker_id
 
     def start(self, loop: Optional[asyncio.AbstractEventLoop] = None):
         """啟動管線"""
@@ -253,6 +321,9 @@ class AudioPipeline:
         self.echo_filter.reset()
         # 每場重新建立佇列：避免上一場未處理完的片段被算進這一場
         self._queue = asyncio.Queue()
+        self._partials, self._final_seq = {}, {}
+        self._finals_waiting = 0
+        self._partial_shown = set()
         self._loop = loop or asyncio.get_event_loop()
         self._worker_task = self._loop.create_task(self._worker())
         logger.info("AudioPipeline started.")
@@ -318,11 +389,41 @@ class AudioPipeline:
             if self._loop and self._loop.is_running():
                 # 在推入當下就換算成會議時間：若在佇列中排隊時剛好暫停 / 繼續，時間戳仍正確
                 self._loop.call_soon_threadsafe(
-                    self._queue.put_nowait,
+                    self._enqueue_final,
                     (audio, speaker_id, speaker_name, max(0.0, self.elapsed() - start_ago))
                 )
         except Exception as e:
             logger.warning(f"Failed to push chunk: {e}")
+
+    def push_partial(self, audio: np.ndarray, speaker_id: str, speaker_name: str,
+                     start_ago: float = 0.0):
+        """推入還沒說完的這一句（到目前為止），產生暫定文字（非同步安全）
+
+        暫定文字優先順序低於正式語句：佇列中有正式語句時先不處理；
+        同一位說話者只保留最新一份，處理不及的舊片段直接丟棄。
+        """
+        if not self._running or self.on_partial is None:
+            return
+        try:
+            if self._loop and self._loop.is_running():
+                self._loop.call_soon_threadsafe(
+                    self._enqueue_partial,
+                    (audio, speaker_id, speaker_name, max(0.0, self.elapsed() - start_ago))
+                )
+        except Exception as e:
+            logger.warning(f"Failed to push partial: {e}")
+
+    def _enqueue_final(self, item):
+        speaker_id = item[1]
+        self._final_seq[speaker_id] = self._final_seq.get(speaker_id, 0) + 1
+        self._finals_waiting += 1
+        self._partials.pop(speaker_id, None)   # 這句已說完，還沒處理的暫定片段已過時
+        self._queue.put_nowait(item)
+
+    def _enqueue_partial(self, item):
+        speaker_id = item[1]
+        self._partials[speaker_id] = (item, self._final_seq.get(speaker_id, 0))
+        self._queue.put_nowait(_PARTIAL)
 
     async def _worker(self):
         """背景 worker：從 queue 取出 chunk → 轉錄 → 回調"""
@@ -340,65 +441,120 @@ class AudioPipeline:
             if item is _STOP:  # stop(drain=True)：佇列中在它之前的片段都已處理完
                 break
 
+            if item is _PARTIAL:
+                if not self._partials:
+                    continue
+                if self._finals_waiting:
+                    # 正式語句優先：排到佇列尾端，等排隊中的正式語句處理完再做
+                    self._queue.put_nowait(_PARTIAL)
+                    continue
+                speaker_id = next(iter(self._partials))
+                partial, seq = self._partials.pop(speaker_id)
+                await self._handle_partial(partial, seq)
+                continue
+
+            self._finals_waiting -= 1
             audio, speaker_id, speaker_name, timestamp = item  # timestamp：會議時間（秒，不含暫停）
+            emitted = await self._handle_final(audio, speaker_id, speaker_name, timestamp)
+            if emitted:
+                self._partial_shown.discard(speaker_id)   # 畫面收到正式文字時會一併移除暫定文字
+            elif speaker_id in self._partial_shown:
+                # 這句最後沒有正式文字（雜音、回音…）：畫面上的暫定文字要清掉
+                self._partial_shown.discard(speaker_id)
+                await self._send_partial(PartialTranscript(speaker_id, speaker_name, "",
+                                                           round(timestamp, 2)))
 
-            # 靜音過濾
-            if self.quality_guard.is_silent(audio):
-                logger.info(f"Silent chunk dropped before transcription "
-                            f"({len(audio) / 16000:.1f}s, {speaker_name})")
-                continue
+    async def _handle_partial(self, partial, seq: int):
+        """產生並送出一份暫定文字"""
+        audio, speaker_id, speaker_name, timestamp = partial
+        if self.quality_guard.is_silent(audio):
+            return
+        try:
+            t0 = time.time()
+            text, _, _ = await self._loop.run_in_executor(None, self.transcriber.transcribe_fast, audio)
+            inference_ms = (time.time() - t0) * 1000
+        except Exception as e:
+            logger.warning(f"Partial transcription error: {e}")
+            return
+        # 辨識期間這句已經說完並排入正式轉錄：暫定文字已過時
+        if self._final_seq.get(speaker_id, 0) != seq or not self._running:
+            return
+        text = (text or "").strip()
+        if not text or not self.quality_guard.check(text, audio, inference_time_sec=inference_ms / 1000)["passed"]:
+            return
+        text = to_traditional_transcript(text)
+        end = timestamp + len(audio) / 16000
+        if speaker_id == ECHO_TARGET_ID and self.echo_filter.is_echo(timestamp, end, text):
+            return
+        self._partial_shown.add(speaker_id)
+        await self._send_partial(PartialTranscript(speaker_id, speaker_name, text, round(timestamp, 2)))
 
-            # 轉錄（在 executor 中執行，避免阻塞事件迴圈）
+    async def _send_partial(self, partial: PartialTranscript):
+        try:
+            await self.on_partial(partial)
+        except Exception as e:
+            logger.error(f"Partial callback error: {e}")
+
+    async def _handle_final(self, audio, speaker_id, speaker_name, timestamp) -> bool:
+        """轉錄一句正式語句並回調；回傳是否產生了正式文字"""
+        # 靜音過濾
+        if self.quality_guard.is_silent(audio):
+            logger.info(f"Silent chunk dropped before transcription "
+                        f"({len(audio) / 16000:.1f}s, {speaker_name})")
+            return False
+
+        # 轉錄（在 executor 中執行，避免阻塞事件迴圈）
+        try:
+            t0 = time.time()
+            text, confidence, language = await self._loop.run_in_executor(
+                None, self.transcriber.transcribe, audio
+            )
+            inference_ms = (time.time() - t0) * 1000
+        except Exception as e:
+            logger.error(f"Transcription error: {e}")
+            return False
+
+        if not text or len(text.strip()) < 1:
+            return False
+
+        # 品質檢查
+        check_result = self.quality_guard.check(
+            text, audio, inference_time_sec=inference_ms / 1000
+        )
+        if not check_result["passed"]:
+            logger.warning(f"Quality check failed for {speaker_name}: {check_result['issues']}")
+            return False
+
+        # 輸出一律繁體中文 + 全形標點（Whisper 即使有 initial_prompt 仍會輸出簡體）
+        text = to_traditional_transcript(text.strip())
+
+        # 喇叭回音：麥克風收到的系統音訊（系統那句已先轉錄，見 echo_filter.py）
+        end = timestamp + len(audio) / 16000
+        if speaker_id == ECHO_REFERENCE_ID:
+            self.echo_filter.add_reference(timestamp, end, text)
+        elif speaker_id == ECHO_TARGET_ID and self.echo_filter.is_echo(timestamp, end, text):
+            logger.info(f"[{timestamp:.1f}s] Speaker echo of system audio dropped "
+                        f"({speaker_name}, {len(text)} chars)")
+            return False
+
+        # 建構結果
+        # timestamp 已在 push_chunk 換算為會議時間
+        result = TranscriptResult(
+            speaker_id=speaker_id,
+            speaker_name=speaker_name,
+            text=text.strip(),
+            timestamp=round(timestamp, 2),
+            confidence=confidence,
+            language=language,
+            inference_ms=round(inference_ms, 1),
+        )
+
+        logger.info(f"[{timestamp:.1f}s] {speaker_name}: {len(text.strip())} chars, {inference_ms:.0f} ms")
+
+        # 回調
+        if self.on_transcript:
             try:
-                t0 = time.time()
-                text, confidence, language = await self._loop.run_in_executor(
-                    None, self.transcriber.transcribe, audio
-                )
-                inference_ms = (time.time() - t0) * 1000
+                await self.on_transcript(result)
             except Exception as e:
-                logger.error(f"Transcription error: {e}")
-                continue
-
-            if not text or len(text.strip()) < 1:
-                continue
-
-            # 品質檢查
-            check_result = self.quality_guard.check(
-                text, audio, inference_time_sec=inference_ms / 1000
-            )
-            if not check_result["passed"]:
-                logger.warning(f"Quality check failed for {speaker_name}: {check_result['issues']}")
-                continue
-
-            # 輸出一律繁體中文 + 全形標點（Whisper 即使有 initial_prompt 仍會輸出簡體）
-            text = to_traditional_transcript(text.strip())
-
-            # 喇叭回音：麥克風收到的系統音訊（系統那句已先轉錄，見 echo_filter.py）
-            end = timestamp + len(audio) / 16000
-            if speaker_id == ECHO_REFERENCE_ID:
-                self.echo_filter.add_reference(timestamp, end, text)
-            elif speaker_id == ECHO_TARGET_ID and self.echo_filter.is_echo(timestamp, end, text):
-                logger.info(f"[{timestamp:.1f}s] Speaker echo of system audio dropped "
-                            f"({speaker_name}, {len(text)} chars)")
-                continue
-
-            # 建構結果
-            # timestamp 已在 push_chunk 換算為會議時間
-            result = TranscriptResult(
-                speaker_id=speaker_id,
-                speaker_name=speaker_name,
-                text=text.strip(),
-                timestamp=round(timestamp, 2),
-                confidence=confidence,
-                language=language,
-                inference_ms=round(inference_ms, 1),
-            )
-
-            logger.info(f"[{timestamp:.1f}s] {speaker_name}: {len(text.strip())} chars, {inference_ms:.0f} ms")
-
-            # 回調
-            if self.on_transcript:
-                try:
-                    await self.on_transcript(result)
-                except Exception as e:
-                    logger.error(f"Transcript callback error: {e}")
+                logger.error(f"Transcript callback error: {e}")
+        return True

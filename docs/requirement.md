@@ -38,6 +38,20 @@
 | small | ~607 MB | ~310 ms | **6 GB 顯卡建議預設** |
 | medium | ~1.9 GB | ~505 ms | |
 | large-v3 | ~3.9 GB | ~477 ms | 需 ≥ 6 GB 且無其他大型 GPU 負載 |
+| **breeze-asr-25**（int8） | ~1.7 GB | 10 秒語音 ~1.4 s、15 秒 ~1.7 s（beam 5） | **預設**；台灣華語、中英夾雜最準（見下表） |
+
+**辨識正確率實測**（2026-12-04，RTX 4050 Laptop，依程式實際的切句方式；正確率 = 1 − MER，中文逐字、英文逐詞，忽略標點）：
+
+| 模型 | 台大 ML 2021 課程（2 堂 35 分鐘，中英夾雜） | Common Voice 25 台灣中文（300 句） | FormosaSpeech（40 段朗讀小說 / 新聞，含加噪） |
+| --- | --- | --- | --- |
+| small（舊預設） | 80.9% | — | — |
+| medium | 80.7% | — | — |
+| large-v3 | 90.7% | 88.9% | 77.1% |
+| large-v3-turbo | 89.3% | 79.2% | 75.9% |
+| **breeze-asr-25**（目前設定：不加中文提示詞、每段最長 15 秒） | **95.3%** | **91.5%** | **80.4%** |
+
+Breeze 的訓練資料含同一門課（台大 ML 2021）的其他部分，課程一欄可能偏高；另兩欄與其訓練資料無關，仍是最準。
+課程一欄若忽略「他 / 它」、語助詞（呢、啊…）與數字寫法差異，為 96.1%。
 
 CPU 模式（small / int8）實測額外佔用 RAM 約 460 MB（`exp5_cpu_gpu_*.json`）。
 
@@ -102,13 +116,13 @@ python -m backend.main
 
 | Key | 預設值（`config.py`） | 生效時機 | 說明 |
 | --- | --- | --- | --- |
-| `WHISPER_MODEL` | `small` | 重啟 | tiny / small / medium / large-v3 |
+| `WHISPER_MODEL` | `breeze-asr-25` | 重啟 | breeze-asr-25 / large-v3 / medium / small / base / tiny。breeze-asr-25 = Breeze-ASR-25 int8（固定模型庫版本，首次使用下載約 1.6 GB）；large 類模型在 CPU 上跟不上即時，改用 CPU 時一律換成 small |
 | `WHISPER_DEVICE` | `cuda` | 重啟 | cuda / cpu；cuda 載入失敗（沒有 NVIDIA 顯示卡）時自動改用 CPU int8 |
 | `WHISPER_COMPUTE_TYPE` | `int8_float16` | 重啟 | |
 | `WHISPER_LANGUAGE` | `auto` | 重啟 | `zh,en` 會雙語各轉一次取信心較高者 |
-| `WHISPER_INITIAL_PROMPT` | 空 | 重啟 | 中文 / auto 時自動前綴「請使用繁體中文（台灣）輸出」 |
+| `WHISPER_INITIAL_PROMPT` | 空 | 下次開始錄音 | 專有名詞提示（設定面板可改），例：「ChatGPT、自然語言處理」。一般 Whisper 模型在中文 / auto 時另外自動前綴「請使用繁體中文（台灣）輸出」；breeze-asr-25 不前綴（本身以繁體訓練，前綴反而略降） |
 | `SILENCE_THRESHOLD_SEC` | `1.5` | 下次開始錄音 | 停頓斷句秒數 |
-| `MAX_CHUNK_DURATION_SEC` | `10.0` | 下次開始錄音 | 強制切片上限，切片間保留 1 秒重疊 |
+| `MAX_CHUNK_DURATION_SEC` | `15.0` | 下次開始錄音 | 連續說話時的切片上限（在換氣空檔切開、不重疊）。較長的切片上下文較多：breeze-asr-25 由 10 秒改 15 秒正確率 +0.2%；即時感由暫定文字提供（FR-2.5） |
 | `MIC_DEVICE_INDEX` / `LOOPBACK_DEVICE_INDEX` | `-1`（自動） | 下次開始錄音 | 裝置 index 會因插拔 / 重開機改變；指定的 index 已失效時自動改用 Windows 預設裝置並記 warning |
 | `MY_SPEAKER_NAME` | `我` | 下次開始錄音 | 麥克風軌的講者名稱；系統音訊軌固定為「系統音訊」 |
 | `LLM_PROVIDER` | `extractive` | 即時 | extractive / openrouter / openai_compatible |
@@ -142,6 +156,9 @@ python -m backend.main
   Whisper 把 `initial_prompt` 原樣吐出的段落（≥ 80% 字元依序出現在 prompt 中）丟棄。
 - FR-2.3 通過的段落寫入 SQLite、經 WebSocket `/ws/transcript` 推送 `transcript` 事件，並在背景執行緒索引至 ChromaDB（不阻塞推送）。
 - FR-2.4 段落時間戳為相對會議開始的秒數。
+- FR-2.5 邊說邊出字：還在說話時，約每 1 秒以 greedy 解碼轉錄「到目前為止的這一句」，經 WebSocket 推送 `transcript_partial`（不寫入 DB、不建 RAG 索引）；前端每位說話者一行淡色斜體，收到該說話者的正式文字時取代。正式語句一律優先；對方正在說話時不顯示麥克風的暫定文字（可能只是喇叭回音）；這句最後沒有正式文字時推送空字串讓畫面清除。
+  實測（即時模擬，台大 ML 課程 16.6 分鐘、breeze-asr-25）：畫面文字落後說話 1.3 秒（中位數，90% ≤ 2.0 秒），每 1.15 秒更新；正式文字正確率 95.0%，連續講課時每段在說完後約 2.4 秒出現。
+- FR-2.6 breeze-asr-25 以字幕風格輸出（無標點、以空白分隔停頓）：中文之間的空白轉為「，」，句末補「。」（「嗎」結尾補「？」），中英之間的空白保留。
 
 ### FR-3 即時糾錯（選用，預設關閉）
 - FR-3.0 預設關閉（`ENABLE_CORRECTION=False`）。2026-12-01 實測本地小模型糾錯不可靠：qwen3.5:2b 在 8 句測試中改壞 4 句正常句子，qwen3.5:4b 搭配加強提示詞仍會把「下周五」改成「本週五」；且糾錯結果直接覆蓋原文、無法還原。若要重新啟用，需先具備保留原文與限制改動範圍的防護。
@@ -196,7 +213,8 @@ python -m backend.main
 | NFR-2 | 隱私 | 逐字稿文字送往外部服務需由使用者明確選擇 | ⚠️ 選擇 openrouter / openai_compatible 後，摘要與問答會把逐字稿內容送到該服務 |
 | NFR-3 | 安全 | 服務僅供本機存取，拒絕其他網站的請求 | ✅ 跨站 HTTP / WebSocket 一律拒絕；`app.py` 綁 127.0.0.1。⚠️ 直接執行 `backend.main` 時依 `API_HOST`（預設 0.0.0.0）對區網開放，且 API 無認證 |
 | NFR-4 | 機密 | API Key 與個資不進版控、不出現在前端 | ✅ `.gitignore` 排除 `.env` 與 `backend/data/`；提交前 git hook 與 CI 以 `scripts/dev/check_private_files.py` 檢查檔案、金鑰值與個人 email；前端只拿到遮蔽值 |
-| NFR-5 | 延遲 | 單段轉錄推論在 GPU small 模型下 < 1 秒 | ✅ 實測平均 ~310 ms |
+| NFR-5 | 延遲 | 說話後 2 秒內在畫面看到文字（暫定文字） | ✅ breeze-asr-25 即時模擬：落後 1.3 秒（中位數），90% ≤ 2.0 秒（FR-2.5） |
+| NFR-5a | 正確率 | 台灣華語、中英夾雜會議 ≥ 95% | ✅ 台大 ML 課程 95.3%（離線）/ 95.0%（即時模擬）；其他資料見 §2.1 正確率表 |
 | NFR-6 | 穩定 | 長時間錄音不洩漏 VRAM | ✅ small 模型 2 分鐘連續推論 VRAM 無成長（exp1 / exp4） |
 | NFR-7 | 容錯 | RAG 索引、糾錯、LLM 失敗不中斷轉錄 | ✅ 皆為 non-fatal |
 | NFR-8 | 資料 | 執行期資料集中於 `backend/data/`，不進版控 | ✅ |

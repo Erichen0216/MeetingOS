@@ -14,7 +14,7 @@ import backend.api.settings as settings_api
 
 MANAGED_KEYS = [
     "LLM_PROVIDER", "LLM_API_KEY", "LLM_MODEL", "LLM_BASE_URL",
-    "WHISPER_MODEL", "WHISPER_DEVICE", "WHISPER_COMPUTE_TYPE", "WHISPER_LANGUAGE",
+    "WHISPER_MODEL", "WHISPER_DEVICE", "WHISPER_COMPUTE_TYPE", "WHISPER_LANGUAGE", "WHISPER_INITIAL_PROMPT",
     "ENABLE_CORRECTION", "CORRECTION_PROVIDER", "CORRECTION_MODEL",
     "SILENCE_THRESHOLD_SEC", "MAX_CHUNK_DURATION_SEC",
     "MIC_DEVICE_INDEX", "LOOPBACK_DEVICE_INDEX", "MY_SPEAKER_NAME", "SETUP_COMPLETED",
@@ -53,7 +53,7 @@ def test_get_matches_runtime_settings(isolated):
                   "llm_model", "correction_model", "silence_threshold_sec", "max_chunk_duration_sec",
                   "mic_device_index", "loopback_device_index", "my_speaker_name"]:
         assert d[field] == getattr(s, field), field
-    assert (d["whisper_model"], d["whisper_device"]) == ("small", "cuda")
+    assert (d["whisper_model"], d["whisper_device"]) == ("breeze-asr-25", "cuda")
 
 
 def test_first_run_save_marks_setup_completed(isolated):
@@ -92,3 +92,13 @@ def test_masked_key_is_not_written_back(isolated):
     client.put("/api/settings", json={"llm_api_key": "real-key-abcdefgh1234"})  # pragma: allowlist secret
     client.put("/api/settings", json={"llm_api_key": "real****1234"})   # 前端原樣送回遮蔽值  # pragma: allowlist secret
     assert "LLM_API_KEY=real-key-abcdefgh1234" in env_file.read_text(encoding="utf-8")  # pragma: allowlist secret
+
+
+def test_term_prompt_is_saved_and_shown(isolated):
+    """專有名詞提示可在設定面板修改（下次開始錄音生效，不需重啟）"""
+    client, env_file = isolated
+    assert client.get("/api/settings").json()["whisper_initial_prompt"] == ""
+    r = client.put("/api/settings", json={"whisper_initial_prompt": "ChatGPT、自然語言處理"}).json()
+    assert r["restart_required"] is False
+    assert client.get("/api/settings").json()["whisper_initial_prompt"] == "ChatGPT、自然語言處理"
+    assert "WHISPER_INITIAL_PROMPT=ChatGPT、自然語言處理" in env_file.read_text(encoding="utf-8")
