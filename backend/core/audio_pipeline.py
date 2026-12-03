@@ -87,11 +87,19 @@ class WhisperTranscriber:
         logger.info(f"Loading faster-whisper {self.settings.whisper_model} "
                      f"(device={self.settings.whisper_device}, "
                      f"compute={self.settings.whisper_compute_type})")
-        self._model = WhisperModel(
-            self.settings.whisper_model,
-            device=self.settings.whisper_device,
-            compute_type=self.settings.whisper_compute_type,
-        )
+        try:
+            self._model = WhisperModel(
+                self.settings.whisper_model,
+                device=self.settings.whisper_device,
+                compute_type=self.settings.whisper_compute_type,
+            )
+        except Exception as e:
+            if self.settings.whisper_device == "cpu":
+                raise
+            # 預設 cuda；沒有 NVIDIA 顯示卡 / CUDA 時改用 CPU，避免第一次使用就無法錄音
+            logger.warning(f"Failed to load Whisper on {self.settings.whisper_device} ({e}); "
+                           f"falling back to CPU (int8).")
+            self._model = WhisperModel(self.settings.whisper_model, device="cpu", compute_type="int8")
         self._loaded = True
         logger.info("Whisper model loaded.")
 
