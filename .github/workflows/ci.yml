@@ -39,6 +39,7 @@ jobs:
           - llm
           - log-sanitizer
           - security
+          - api
 
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +70,9 @@ jobs:
               ;;
             security)
               pytest backend/tests/test_security.py -v --tb=short --cov=backend.core.safe_path --cov=backend.api.origin_guard --cov-report=html
+              ;;
+            api)
+              pytest backend/tests/test_settings_api.py backend/tests/test_chat_api.py -v --tb=short --cov=backend.api --cov-report=html
               ;;
           esac
 

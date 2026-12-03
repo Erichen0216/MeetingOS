@@ -1,0 +1,46 @@
+"""
+問答 API 測試：改為在執行緒中執行檢索 / LLM 後，回應格式不變
+
+使用暫存 .env（AI 問答未設定 → 回覆提示訊息），不讀寫使用者真正的設定，也不連外部服務。
+"""
+
+import json
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+import backend.config as config
+import backend.api.settings as settings_api
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("", encoding="utf-8")
+    monkeypatch.setattr(config, "BACKEND_ROOT", tmp_path)
+    monkeypatch.setattr(settings_api, "ENV_PATH", tmp_path / ".env")
+    monkeypatch.setattr(os, "environ", {k: v for k, v in os.environ.items()
+                                        if not k.startswith(("LLM_", "SETUP_", "ENABLE_"))})
+    from backend.main import app
+    with TestClient(app) as c:
+        yield c
+
+
+def test_chat_without_question(client):
+    r = client.post("/api/chat", json={"messages": [], "use_rag": False})
+    assert r.json() == {"reply": "請輸入問題。"}
+
+
+def test_chat_non_stream(client):
+    r = client.post("/api/chat", json={"messages": [{"role": "user", "content": "有哪些待辦？"}],
+                                       "use_rag": False, "stream": False}).json()
+    assert r["rag_used"] is False and r["sources"] == []
+    assert "API Key" in r["reply"]            # 未設定 AI 問答時的提示
+
+
+def test_chat_stream_events(client):
+    with client.stream("POST", "/api/chat", json={"messages": [{"role": "user", "content": "有哪些待辦？"}],
+                                                   "use_rag": False, "stream": True}) as r:
+        events = [json.loads(line[6:]) for line in r.iter_lines() if line.startswith("data: ")]
+    assert [e["type"] for e in events] == ["sources", "chunk", "done"]
+    assert events[-1]["full_reply"] == events[1]["content"]
