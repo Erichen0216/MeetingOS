@@ -12,6 +12,20 @@ import backend.core.audio_pipeline as apm
 from backend.core.audio_pipeline import MODEL_ALIASES, WhisperTranscriber
 
 
+@pytest.fixture(autouse=True)
+def isolated_hardware(monkeypatch):
+    """測試結果不隨執行的電腦改變：預設「有 NVIDIA、沒有 Intel 內顯、CPU 精度固定、不下載 OpenVINO 模型」。
+    （CI 沒有 NVIDIA：未隔離時以 cuda 建立的 Breeze 會退回 CPU small，本機有顯示卡則照常，結果不一致）
+    需要其他硬體情境的測試在 loads / ov fixture 中覆寫"""
+    def no_download(name):
+        raise RuntimeError("tests must not download OpenVINO models")
+
+    monkeypatch.setattr(apm, "_cuda_available", lambda: True)
+    monkeypatch.setattr(apm, "_cpu_compute_types", lambda: {"int8", "int8_float32", "int16", "float32"})
+    monkeypatch.setattr(openvino_whisper, "intel_gpu", lambda: None)
+    monkeypatch.setattr(openvino_whisper, "model_dir", no_download)
+
+
 @pytest.fixture
 def loads(monkeypatch):
     """記錄 WhisperModel 的呼叫；fail_on 中的裝置載入時丟出例外（模擬沒有 CUDA）"""
