@@ -12,6 +12,7 @@ truststore>=0.10                # HTTPS 用系統憑證庫（防毒 SSL 掃描 /
 
 # ── STT (Speech-to-Text) ──────────────────────
 faster-whisper>=1.1
+openvino-genai>=2026.5          # 沒有 NVIDIA 顯示卡時用 Intel 內顯跑 Breeze（core/openvino_whisper.py；約 270 MB）
 
 # ── 繁體中文輸出 ───────────────────────────────
 opencc>=1.1.9                   # 簡轉繁（core/zh_text.py；逐字稿、摘要、AI 回覆）

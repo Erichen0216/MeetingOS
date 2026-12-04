@@ -17,7 +17,7 @@ MANAGED_KEYS = [
     "WHISPER_MODEL", "WHISPER_DEVICE", "WHISPER_COMPUTE_TYPE", "WHISPER_LANGUAGE", "WHISPER_INITIAL_PROMPT",
     "ENABLE_CORRECTION", "CORRECTION_PROVIDER", "CORRECTION_MODEL",
     "SILENCE_THRESHOLD_SEC", "MAX_CHUNK_DURATION_SEC",
-    "MIC_DEVICE_INDEX", "LOOPBACK_DEVICE_INDEX", "MY_SPEAKER_NAME", "SETUP_COMPLETED",
+    "MIC_DEVICE_INDEX", "LOOPBACK_DEVICE_INDEX", "MY_SPEAKER_NAME", "SETUP_COMPLETED", "ASR_SETUP_COMPLETED",
 ]
 
 
@@ -102,3 +102,50 @@ def test_term_prompt_is_saved_and_shown(isolated):
     assert r["restart_required"] is False
     assert client.get("/api/settings").json()["whisper_initial_prompt"] == "ChatGPT、自然語言處理"
     assert "WHISPER_INITIAL_PROMPT=ChatGPT、自然語言處理" in env_file.read_text(encoding="utf-8")
+
+
+# ── 語音辨識模式 ──────────────────────────
+
+@pytest.fixture
+def fake_hw(monkeypatch):
+    from backend.core import asr_presets
+    hw = {"nvidia": False, "intel_gpu": True, "intel_gpu_name": "Intel Iris Xe", "cpu_name": "Test CPU",
+          "cpu_threads": 20, "cpu_vendor": "intel"}
+    monkeypatch.setattr(asr_presets, "detect_hardware", lambda: hw)
+    return hw
+
+
+def test_asr_presets_endpoint_reports_current_and_recommendation(isolated, fake_hw):
+    client, _ = isolated
+    d = client.get("/api/settings/asr-presets").json()
+    assert d["current"] == "gpu-accurate"                     # 預設 breeze-asr-25 + cuda
+    assert d["recommended"] == "gpu-accurate"
+    assert d["recommended_by_hardware"] == {"gpu": "gpu-accurate", "cpu": "cpu-balanced"}
+    assert d["hardware"]["cpu_name"] == "Test CPU"
+    ps = {p["id"]: p for p in d["presets"]}
+    assert len(ps) == 6 and ps["gpu-fast"]["available"] is False   # 只有 Intel 內顯
+
+
+def test_choosing_cpu_preset_is_saved_and_applies_without_restart(isolated, fake_hw):
+    client, env_file = isolated
+    r = client.put("/api/settings", json={"whisper_model": "small", "whisper_device": "cpu",
+                                          "whisper_compute_type": "int8", "asr_setup_completed": True}).json()
+    assert r["asr_changed"] is True and r["restart_required"] is False
+    assert client.get("/api/settings/asr-presets").json()["current"] == "cpu-balanced"
+    d = client.get("/api/settings").json()
+    assert d["asr_setup_completed"] is True
+    assert "ASR_SETUP_COMPLETED=True" in env_file.read_text(encoding="utf-8")
+
+
+def test_hand_edited_model_shows_as_custom(isolated, fake_hw):
+    client, _ = isolated
+    client.put("/api/settings", json={"whisper_model": "medium"})
+    assert client.get("/api/settings/asr-presets").json()["current"] is None
+
+
+def test_asr_question_is_pending_for_existing_users(isolated):
+    """舊使用者已完成首次設定，更新後仍會被問一次語音辨識模式"""
+    client, _ = isolated
+    client.put("/api/settings", json={"setup_completed": True})
+    d = client.get("/api/settings").json()
+    assert d["setup_completed"] is True and d["asr_setup_completed"] is False

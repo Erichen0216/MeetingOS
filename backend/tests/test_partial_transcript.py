@@ -230,3 +230,11 @@ def test_gpu_partials_do_not_rest():
     events, calls = _rest_run("cuda", [(0, "partial", "大家好"), (0.12, "partial", "大家好今天")])
     (_, end1), (start2, _) = calls
     assert start2 - end1 < 0.05
+
+
+def test_openvino_cpu_partials_rest_but_intel_gpu_does_not():
+    """OpenVINO 只用 CPU 時同樣休息；Intel 內顯只佔約 1 個 CPU 核心，不休息（實測休息與否差異不大）"""
+    _, calls = _rest_run("openvino-cpu", [(0, "partial", "大家好"), (0.12, "partial", "大家好今天")])
+    assert calls[1][0] - calls[0][1] >= 0.09
+    _, calls = _rest_run("igpu", [(0, "partial", "大家好"), (0.12, "partial", "大家好今天")])
+    assert calls[1][0] - calls[0][1] < 0.05

@@ -25,7 +25,8 @@ class Settings:
 
     # Whisper STT
     # 預設值與 backend/.env.example 一致。breeze-asr-25 = 台灣華語 / 中英夾雜微調的 large 模型
-    # （見 audio_pipeline.MODEL_ALIASES），需要 NVIDIA 顯示卡；沒有時自動改用 CPU + small
+    # （見 audio_pipeline.MODEL_ALIASES）；沒有 NVIDIA 顯示卡時依序改用 Intel 內顯、CPU + small。
+    # 設定頁「語音辨識模式」（core/asr_presets.py）會改寫這三項
     whisper_model: str = field(default_factory=lambda: _env("WHISPER_MODEL", "breeze-asr-25"))
     whisper_device: str = field(default_factory=lambda: _env("WHISPER_DEVICE", "cuda"))
     whisper_compute_type: str = field(default_factory=lambda: _env("WHISPER_COMPUTE_TYPE", "int8_float16"))
@@ -79,6 +80,10 @@ class Settings:
     # 第一次開啟時的設定視窗（AI 問答金鑰、AI 即時校正）是否已完成或略過
     setup_completed: bool = field(
         default_factory=lambda: _env("SETUP_COMPLETED", "False").lower() in ["true", "1", "yes"]
+    )
+    # 語音辨識模式（GPU / CPU × 速度最快 / 平衡 / 準確度最高）是否已在彈窗中選過
+    asr_setup_completed: bool = field(
+        default_factory=lambda: _env("ASR_SETUP_COMPLETED", "False").lower() in ["true", "1", "yes"]
     )
 
 

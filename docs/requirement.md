@@ -25,7 +25,7 @@
 | 作業系統 | **Windows 10 / 11（必要）** | 系統音訊收音依賴 WASAPI loopback（PyAudioWPatch）、視窗列舉依賴 pywin32、桌面殼使用 Edge WebView2 |
 | Python | 3.11 以上（開發環境 3.13.5；CI 3.11） | 程式使用 `list[str \| None]` 等 3.10+ 語法 |
 | RAM | 建議 16 GB | 實測開發機 15.6 GB；Whisper + embedding 模型 + 瀏覽器同時載入 |
-| GPU | 選用，NVIDIA + CUDA | 無 GPU 時設 `WHISPER_DEVICE=cpu`、`WHISPER_COMPUTE_TYPE=int8` |
+| GPU | 選用，NVIDIA + CUDA，或 Intel 內顯（OpenVINO） | 沒有 NVIDIA 顯示卡時自動改用 Intel 內顯（Breeze 正確率不變），都沒有時用 CPU（small） |
 | 磁碟 | 數 GB | Whisper 模型、embedding 模型（首次執行自動下載）、會議資料 |
 | 網路 | 首次執行需要 | 從 Hugging Face 下載 Whisper 與 `intfloat/multilingual-e5-base`；使用雲端 LLM 時持續需要 |
 | HTTPS 憑證 | 使用系統憑證庫（`truststore`） | 防毒軟體 SSL 掃描（實測 Avast Web/Mail Shield）或公司 proxy 會重簽 HTTPS 憑證；未用系統憑證庫時模型檢查與 LLM 呼叫全部 SSL 失敗 |
@@ -116,9 +116,9 @@ python -m backend.main
 
 | Key | 預設值（`config.py`） | 生效時機 | 說明 |
 | --- | --- | --- | --- |
-| `WHISPER_MODEL` | `breeze-asr-25` | 重啟 | breeze-asr-25 / large-v3 / medium / small / base / tiny。breeze-asr-25 = Breeze-ASR-25 int8（固定模型庫版本，首次使用下載約 1.6 GB）；large 類模型在 CPU 上跟不上即時，改用 CPU 時一律換成 small |
-| `WHISPER_DEVICE` | `cuda` | 重啟 | cuda / cpu；cuda 載入失敗（沒有 NVIDIA 顯示卡）時自動改用 CPU int8 |
-| `WHISPER_COMPUTE_TYPE` | `int8_float16` | 重啟 | |
+| `WHISPER_MODEL` | `breeze-asr-25` | 下次開始錄音 | breeze-asr-25 / large-v3-turbo / large-v3 / medium / small / base / tiny。breeze-asr-25 = Breeze-ASR-25 int8（固定模型庫版本，首次使用下載約 1.6 GB）。通常由設定頁「語音辨識模式」寫入（FR-7.5） |
+| `WHISPER_DEVICE` | `cuda` | 下次開始錄音 | cuda / igpu / cpu；cuda 載入失敗（沒有 NVIDIA 顯示卡）時依序改用 Intel 內顯（OpenVINO，僅 breeze-asr-25）、CPU small int8。cpu + breeze-asr-25 以 OpenVINO 在 CPU 執行（失敗時改用 small），其他 large 類模型在 CPU 上改用 small |
+| `WHISPER_COMPUTE_TYPE` | `int8_float16` | 下次開始錄音 | |
 | `WHISPER_LANGUAGE` | `auto` | 重啟 | `zh,en` 會雙語各轉一次取信心較高者 |
 | `WHISPER_INITIAL_PROMPT` | 空 | 下次開始錄音 | 專有名詞提示（設定面板可改），例：「ChatGPT、自然語言處理」。一般 Whisper 模型在中文 / auto 時另外自動前綴「請使用繁體中文（台灣）輸出」；breeze-asr-25 不前綴（本身以繁體訓練，前綴反而略降） |
 | `SILENCE_THRESHOLD_SEC` | `1.5` | 下次開始錄音 | 停頓斷句秒數 |
@@ -129,6 +129,7 @@ python -m backend.main
 | `LLM_API_KEY` / `LLM_MODEL` / `LLM_BASE_URL` | 空 / `gpt-4o-mini` / 空 | 即時 | |
 | `ENABLE_CORRECTION` | `False` | 即時 | 預設關閉，原因見 FR-3.0 |
 | `SETUP_COMPLETED` | `False` | 即時 | 第一次開啟的設定視窗是否已完成或略過（見 FR-7.4） |
+| `ASR_SETUP_COMPLETED` | `False` | 即時 | 是否已在彈窗中選過語音辨識模式（見 FR-7.5）；舊使用者更新後會被問一次 |
 | `CORRECTION_PROVIDER` / `CORRECTION_MODEL` | `ollama` / `qwen3.5:4b` | 即時 | 目前僅支援 ollama |
 | `DB_URL` | `backend/data/meetings.db` 絕對路徑 | 重啟 | |
 | `API_HOST` / `API_PORT` | `0.0.0.0` / `8000` | 重啟 | 僅 `python -m backend.main` 使用；`app.py` 固定綁 `127.0.0.1`，port 見 §3 |
@@ -186,9 +187,12 @@ python -m backend.main
 
 ### FR-7 設定
 - FR-7.1 讀取設定時 API Key（長度 ≥ 12）遮蔽為前 4 + 後 4 碼；前端回傳遮蔽值時不覆寫原 Key。
-- FR-7.2 回報變更是否需要重啟（Whisper 相關參數）。
+- FR-7.2 回報變更是否需要重啟。Whisper 模型 / 裝置 / 精度不需重啟：下次開始錄音時重新載入（回報 `asr_changed`）。
 - FR-7.3 代理查詢 OpenRouter 模型列表。
 - FR-7.4 第一次開啟時跳出設定視窗：AI 問答與摘要（預設「不使用」，金鑰預設為空；選用時說明逐字稿會傳送到該服務）、AI 即時校正（預設不勾選，附改變原意的風險說明）。按「儲存」或「略過」後寫入 `SETUP_COMPLETED=True`，之後不再出現。
+- FR-7.5 語音辨識模式：第一次開啟的視窗（`ASR_SETUP_COMPLETED` 未設定時，舊使用者也會被問一次）與設定頁提供「顯示卡（GPU）/ 只用 CPU」各三種模式（`core/asr_presets.py`）：CPU 為速度最快、平衡、準確度最高；GPU 為省資源、速度最快、準確度最高（NVIDIA 上三種出字速度差不多，以顯示卡記憶體區分）。每個模式並列正確率、邊說邊出字落後、說完多久出字、佔用、下載大小與一句說明。
+  - 偵測這台電腦的 NVIDIA 顯示卡、Intel 內顯、CPU 型號與執行緒數：預選建議模式（有顯示卡 → GPU 準確度最高；只有 CPU → 8 執行緒以上平衡、以下速度最快）；不能用的模式停用並說明原因（Intel 內顯只支援準確度最高）；可能跟不上的模式加註提醒（CPU 準確度最高 < 12 執行緒、平衡 < 8 執行緒、AMD CPU 未實測）。
+  - 只寫入 `WHISPER_MODEL` / `WHISPER_DEVICE` / `WHISPER_COMPUTE_TYPE`；手動改過而對不上任何模式時顯示為自訂，未重新選擇時存檔不改動。
 
 ### FR-9 輸出語言：一律繁體中文
 - FR-9.1 所有呈現給使用者的文字一律為繁體中文（台灣字形）：逐字稿、即時糾錯結果、會議摘要、AI 問答（串流與非串流）、API 錯誤訊息、匯出檔。
@@ -214,6 +218,7 @@ python -m backend.main
 | NFR-3 | 安全 | 服務僅供本機存取，拒絕其他網站的請求 | ✅ 跨站 HTTP / WebSocket 一律拒絕；`app.py` 綁 127.0.0.1。⚠️ 直接執行 `backend.main` 時依 `API_HOST`（預設 0.0.0.0）對區網開放，且 API 無認證 |
 | NFR-4 | 機密 | API Key 與個資不進版控、不出現在前端 | ✅ `.gitignore` 排除 `.env` 與 `backend/data/`；提交前 git hook 與 CI 以 `scripts/dev/check_private_files.py` 檢查檔案、金鑰值與個人 email；前端只拿到遮蔽值 |
 | NFR-5 | 延遲 | 說話後 2 秒內在畫面看到文字（暫定文字） | ✅ breeze-asr-25 即時模擬：落後 1.3 秒（中位數），90% ≤ 2.0 秒（FR-2.5） |
+| NFR-5c | 延遲 / 正確率（Intel 內顯） | 沒有 NVIDIA 顯示卡、有 Intel 內顯時維持 Breeze 的正確率 | ✅ Iris Xe（OpenVINO）：完整課程 95.10%；5 分鐘即時模擬暫定文字落後 4.1 秒、正式文字從開口算中位數 21.8 秒、約佔 1 個 CPU 核心 |
 | NFR-5b | 延遲（只用 CPU） | 沒有 NVIDIA 顯示卡時仍能邊說邊出字，且不把 CPU 佔滿 | ⚠️ small、i7-13700H 只用 CPU 即時模擬：暫定文字落後 2.3 秒（改版前 3.6 秒）、約每 2.7 秒更新（3.0 秒）、正式文字最慢一成 26.5 秒（29.8 秒）、佔用約 3.4 核心（4 核心全滿）；正確率仍是 small 的水準（約 81%）。Breeze 在 CPU 上處理短句仍比說話慢，未採用 |
 | NFR-5a | 正確率 | 台灣華語、中英夾雜會議 ≥ 95% | ✅ 台大 ML 課程 95.3%（離線）/ 95.0%（即時模擬）；其他資料見 §2.1 正確率表 |
 | NFR-6 | 穩定 | 長時間錄音不洩漏 VRAM | ✅ small 模型 2 分鐘連續推論 VRAM 無成長（exp1 / exp4） |
