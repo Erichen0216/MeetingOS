@@ -202,7 +202,11 @@ async def _start_local_recording(body: dict = None) -> dict:
     # 首次錄音需 import + 載入 Whisper（約 10 秒以上）；放到 worker thread，
     # 避免期間整個後端（含 /api/status、WebSocket）停止回應
     # 專有名詞提示在設定面板修改後，下次開始錄音即生效（不必重啟）
-    audio_pipeline.settings.whisper_initial_prompt = load_settings().whisper_initial_prompt
+    # 語音辨識模式（模型 / 裝置 / 精度）同樣下次開始錄音即生效：設定變了就重新載入模型
+    fresh = load_settings()
+    audio_pipeline.settings.whisper_initial_prompt = fresh.whisper_initial_prompt
+    audio_pipeline.transcriber.apply_settings(fresh.whisper_model, fresh.whisper_device,
+                                              fresh.whisper_compute_type)
 
     loop = asyncio.get_event_loop()
     try:

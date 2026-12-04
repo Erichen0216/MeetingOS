@@ -12,6 +12,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from backend.config import BACKEND_ROOT, DATA_DIR, load_settings
+from backend.core import asr_presets
 
 logger = logging.getLogger("meetingos.settings")
 
@@ -59,6 +60,9 @@ class SettingsResponse(BaseModel):
 
     # 第一次開啟的設定視窗是否已完成 / 略過
     setup_completed: bool
+    # 語音辨識模式（GPU / CPU × 速度最快 / 平衡 / 準確度最高）是否已選過：
+    # 舊版已完成首次設定的使用者，更新後也會詢問一次
+    asr_setup_completed: bool
 
 
 class SettingsUpdate(BaseModel):
@@ -96,6 +100,7 @@ class SettingsUpdate(BaseModel):
     my_speaker_name: Optional[str] = None
 
     setup_completed: Optional[bool] = None
+    asr_setup_completed: Optional[bool] = None
 
 
 # ── 工具函數 ──────────────────────────
@@ -189,7 +194,23 @@ async def get_settings():
         my_speaker_name=s.my_speaker_name,
 
         setup_completed=s.setup_completed,
+        asr_setup_completed=s.asr_setup_completed,
     )
+
+
+@router.get("/asr-presets")
+def get_asr_presets():
+    """語音辨識模式選項、偵測到的硬體、目前對應的模式（對不上 = 自訂）與建議模式。
+    同步函式：硬體偵測（OpenVINO）第一次約需 1 秒，由 FastAPI 放到背景執行緒"""
+    s = load_settings()
+    hardware = asr_presets.detect_hardware()
+    return {
+        "presets": asr_presets.presets_for(hardware),
+        "hardware": hardware,
+        "current": asr_presets.match(s.whisper_model, s.whisper_device),
+        "recommended": asr_presets.recommended(hardware),
+        "recommended_by_hardware": asr_presets.recommended_by_hardware(hardware),
+    }
 
 
 @router.put("")
@@ -222,6 +243,7 @@ async def update_settings(update: SettingsUpdate):
         "loopback_device_index": "LOOPBACK_DEVICE_INDEX",
         "my_speaker_name": "MY_SPEAKER_NAME",
         "setup_completed": "SETUP_COMPLETED",
+        "asr_setup_completed": "ASR_SETUP_COMPLETED",
     }
 
     for field_name, env_key in mapping.items():
@@ -245,7 +267,9 @@ async def update_settings(update: SettingsUpdate):
         "status": "ok",
         "changed": changes,
         "message": f"已更新 {len(changes)} 項設定" if changes else "沒有變更",
-        "restart_required": any(k in changes for k in [
+        # 語音辨識模型 / 裝置於下次開始錄音時重新載入（recording._start_local_recording），不必重啟
+        "restart_required": False,
+        "asr_changed": any(k in changes for k in [
             "WHISPER_MODEL", "WHISPER_DEVICE", "WHISPER_COMPUTE_TYPE",
         ]),
     }

@@ -808,6 +808,37 @@
   .modal-actions {
     display: flex; gap: 8px; justify-content: flex-end;
   }
+
+  /* ── 語音辨識模式選擇（第一次開啟的視窗與設定頁共用） ── */
+  .asr-hw { display: flex; gap: 6px; margin-bottom: 6px; }
+  .asr-hw button {
+    flex: 1; padding: 8px 10px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--bg-600);
+    color: var(--text-secondary); font-size: 13px; font-weight: 600; font-family: inherit;
+  }
+  .asr-hw button.on { border-color: var(--accent); color: var(--text-primary); background: rgba(99,120,255,0.16); }
+  .asr-detect { font-size: 11px; color: var(--text-muted); margin-bottom: 8px; line-height: 1.6; }
+  .asr-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .asr-card {
+    position: relative; text-align: left; cursor: pointer; font-family: inherit;
+    padding: 10px 10px 8px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--bg-600); color: var(--text-primary);
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .asr-card:hover:not(:disabled) { border-color: var(--accent2); }
+  .asr-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: rgba(99,120,255,0.12); }
+  .asr-card:disabled { opacity: 0.45; cursor: not-allowed; }
+  .asr-card .t { font-size: 13px; font-weight: 700; margin-bottom: 2px; }
+  .asr-card .badge {
+    position: absolute; top: 8px; right: 8px; font-size: 10px; font-weight: 600;
+    padding: 1px 6px; border-radius: 6px; background: var(--success); color: #fff;
+  }
+  .asr-card .kv { display: flex; justify-content: space-between; gap: 4px; font-size: 11px; }
+  .asr-card .kv span:first-child { color: var(--text-muted); white-space: nowrap; }
+  .asr-card .kv span:last-child { font-weight: 600; text-align: right; }
+  .asr-card .sum { font-size: 11px; color: var(--text-secondary); margin-top: 4px; line-height: 1.45; }
+  .asr-card .note { font-size: 10.5px; color: var(--warning); line-height: 1.4; }
+  .asr-foot { font-size: 11px; color: var(--text-muted); margin-top: 6px; }
   .modal-btn {
     padding: 8px 18px;
     border-radius: 8px;
@@ -2269,14 +2300,95 @@ document.addEventListener('keydown', e => {
   checkFirstRunSetup();
 })();
 
+// ── 語音辨識模式選擇（第一次開啟的視窗與設定頁共用）──────────
+// 選項、硬體偵測與建議都由後端 /api/settings/asr-presets 提供（backend/core/asr_presets.py）。
+// 一律用 textContent 放文字（CPU 名稱等來自本機，不當成 HTML 解讀）。
+async function fetchAsrPresets() {
+  const r = await fetch('/api/settings/asr-presets');
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+
+// initial：一開始選哪個模式（null = 目前是自訂設定，不預選）。回傳 { selected() }
+function renderAsrPicker(container, data, initial) {
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const byId = Object.fromEntries(data.presets.map(p => [p.id, p]));
+  const hw = data.hardware;
+  let chosen = initial && byId[initial] ? initial : null;
+  let side = chosen ? byId[chosen].hardware : (byId[data.recommended] || {}).hardware || 'gpu';
+
+  container.textContent = '';
+  const toggle = el('div', 'asr-hw');
+  const btnGpu = el('button', '', '🎮 顯示卡（GPU）');
+  const btnCpu = el('button', '', '🖥 只用 CPU');
+  btnGpu.type = btnCpu.type = 'button';
+  toggle.append(btnGpu, btnCpu);
+
+  const gpuText = [hw.nvidia ? 'NVIDIA 顯示卡 ✓' : 'NVIDIA 顯示卡 ✗',
+                   hw.intel_gpu ? `Intel 內顯 ✓（${hw.intel_gpu_name || ''}）` : 'Intel 內顯 ✗'].join('　');
+  const detect = el('div', 'asr-detect');
+  detect.append(el('div', '', '這台電腦：' + gpuText),
+                el('div', '', `CPU：${hw.cpu_name}（${hw.cpu_threads} 執行緒）`));
+
+  const cards = el('div', 'asr-cards');
+  const foot = el('div', 'asr-foot');
+  container.append(toggle, detect, cards, foot);
+
+  const draw = () => {
+    btnGpu.classList.toggle('on', side === 'gpu');
+    btnCpu.classList.toggle('on', side === 'cpu');
+    cards.textContent = '';
+    data.presets.filter(p => p.hardware === side).forEach(p => {
+      const c = el('button', 'asr-card' + (p.id === chosen ? ' on' : ''));
+      c.type = 'button';
+      c.disabled = !p.available;
+      c.append(el('div', 't', p.label));
+      if (p.id === data.recommended_by_hardware[side]) c.append(el('span', 'badge', '建議'));
+      [['正確率', p.accuracy], ['邊說邊出字', p.live], ['說完出字', p.delay], ['佔用', p.usage], ['下載', p.download]]
+        .forEach(([k, v]) => { const r = el('div', 'kv'); r.append(el('span', '', k), el('span', '', v)); c.append(r); });
+      c.append(el('div', 'sum', p.summary));
+      p.notes.forEach(n => c.append(el('div', 'note', '⚠️ ' + n)));
+      c.onclick = () => { chosen = p.id; draw(); };
+      cards.append(c);
+    });
+    foot.textContent = chosen
+      ? '下次開始錄音時套用；第一次使用新模型會先下載。數字為台大課程錄音實測（i7-13700H／RTX 4050），「說完出字」含等待停頓確認說完。'
+      : (initial === null && data.current === null
+          ? '目前是自訂的模型設定，選擇任一模式會取代它。' : '請選擇一個模式。');
+  };
+  const switchSide = s => {
+    side = s;
+    if (!chosen || byId[chosen].hardware !== s) {
+      const rec = data.recommended_by_hardware[s];
+      chosen = rec && byId[rec].available ? rec : chosen;
+    }
+    draw();
+  };
+  btnGpu.onclick = () => switchSide('gpu');
+  btnCpu.onclick = () => switchSide('cpu');
+  draw();
+  return { selected: () => (chosen && byId[chosen].hardware === side ? byId[chosen] : null) };
+}
+
+// 選定的模式 → 設定 API 欄位
+function asrPresetBody(p) {
+  return p ? { whisper_model: p.model, whisper_device: p.device, whisper_compute_type: p.compute } : {};
+}
+
 // ── 第一次開啟的設定視窗 ─────────────────────
 // 兩項 AI 功能預設都關閉；使用者按「儲存」或「略過」後寫入 SETUP_COMPLETED，之後不再出現。
+// 語音辨識模式另有 ASR_SETUP_COMPLETED：已完成首次設定的舊使用者，更新後只會被問這一項（一次）。
 async function checkFirstRunSetup() {
   try {
     const r = await fetch('/api/settings');
     if (!r.ok) return;
     const s = await r.json();
-    if (!s.setup_completed) showSetupWizard(s);
+    if (!s.setup_completed || !s.asr_setup_completed) showSetupWizard(s);
   } catch (e) {
     // 後端尚未就緒時不打擾使用者，下次開啟再詢問
   }
@@ -2286,13 +2398,22 @@ function showSetupWizard(s) {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.id = 'setupWizard';
+  const askAi = !s.setup_completed, askAsr = !s.asr_setup_completed;
   overlay.innerHTML = `
-    <div class="modal-box" style="width:480px;max-height:88vh;overflow-y:auto">
-      <div class="modal-title">👋 歡迎使用 MeetingOS</div>
+    <div class="modal-box" style="width:600px;max-width:94vw;max-height:90vh;overflow-y:auto">
+      <div class="modal-title">${askAi ? '👋 歡迎使用 MeetingOS' : '🎙 選擇語音辨識模式'}</div>
       <div class="modal-hint" style="margin-bottom:14px">
-        錄音與逐字稿完全在本機處理。以下兩項 AI 功能都是選用的、預設關閉，之後隨時可以在「設定」中調整。
+        ${askAi ? '錄音與逐字稿完全在本機處理。以下設定之後隨時可以在「設定」中調整。'
+                : '新版可依你的電腦選擇辨識模式，之後隨時可以在「設定」中調整。'}
       </div>
 
+      <div id="setupAsrSection" style="display:${askAsr ? 'block' : 'none'};margin-bottom:14px">
+        <div style="font-size:13px;font-weight:600;color:var(--text-primary);margin-bottom:6px">🎙 語音辨識模式</div>
+        <div id="setupAsr" class="modal-hint">偵測硬體中…</div>
+      </div>
+
+      <div id="setupAiSection" style="display:${askAi ? 'block' : 'none'}">
+      <div class="modal-hint" style="margin-bottom:10px">以下兩項 AI 功能都是選用的、預設關閉。</div>
       <div style="font-size:13px;font-weight:600;color:var(--text-primary);margin-bottom:4px">🤖 AI 問答與會議摘要</div>
       <div class="modal-hint" style="margin-bottom:8px">
         需要雲端 AI 服務的 API 金鑰。啟用後，問答與摘要會把<b>逐字稿內容傳送到你選擇的服務</b>。
@@ -2316,6 +2437,7 @@ function showSetupWizard(s) {
       </label>
       <div class="modal-hint" style="color:var(--warning, #e0a63a)">
         ⚠️ 實測本機小模型可能改變原意（例如把「下週五」改成「本週五」），且會直接覆蓋原文、無法還原，建議保持關閉。
+      </div>
       </div>
 
       <div class="modal-hint" id="setupError" style="color:var(--danger, #e05a5a);display:none;margin-bottom:10px"></div>
@@ -2369,11 +2491,25 @@ function showSetupWizard(s) {
     }
   };
 
-  $('setupSkip').onclick = () => submit({ setup_completed: true });
+  // 語音辨識模式：預選這台電腦的建議模式；偵測失敗時維持目前設定
+  let asrPicker = null;
+  if (askAsr) {
+    fetchAsrPresets()
+      .then(data => { asrPicker = renderAsrPicker($('setupAsr'), data, data.recommended); })
+      .catch(() => { $('setupAsr').textContent = '無法偵測硬體，暫時沿用目前設定，之後可在「設定」中選擇。'; });
+  }
+
+  // 略過：兩項都標記為已詢問，維持目前設定
+  $('setupSkip').onclick = () => submit({ setup_completed: true, asr_setup_completed: true });
 
   $('setupSave').onclick = async () => {
+    const asrBody = askAsr ? { ...asrPresetBody(asrPicker && asrPicker.selected()), asr_setup_completed: true } : {};
+    if (!askAi) {
+      if (await submit(asrBody)) toast('✅ 語音辨識模式已儲存，下次開始錄音時套用', 'success');
+      return;
+    }
     const p = provider.value;
-    const body = { llm_provider: p, enable_correction: correction.checked, setup_completed: true };
+    const body = { llm_provider: p, enable_correction: correction.checked, setup_completed: true, ...asrBody };
     if (p !== 'extractive') {
       const key = apiKey.value.trim();
       if (!key && !s.llm_api_key_set) return showError('請填入 API 金鑰，或選擇「不使用」。');
@@ -3077,7 +3213,7 @@ async function saveSettings() {
 
 <!-- ── Settings Modal ─────────────────── -->
 <div id="settingsOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9998;backdrop-filter:blur(4px)" onclick="toggleSettings()"></div>
-<div id="settingsModal" style="display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--bg-700);border:1px solid var(--border);border-radius:16px;padding:24px 28px;width:420px;max-height:80vh;overflow-y:auto;z-index:9999;box-shadow:0 20px 60px rgba(0,0,0,0.5)">
+<div id="settingsModal" style="display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--bg-700);border:1px solid var(--border);border-radius:16px;padding:24px 28px;width:560px;max-width:94vw;max-height:86vh;overflow-y:auto;z-index:9999;box-shadow:0 20px 60px rgba(0,0,0,0.5)">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
     <h3 style="margin:0;font-size:16px;color:var(--text-primary)">⚙️ 系統設定</h3>
     <button onclick="toggleSettings()" style="background:none;border:none;color:var(--text-muted);font-size:18px;cursor:pointer">✕</button>
@@ -3106,16 +3242,10 @@ async function saveSettings() {
   </div>
 
   <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
-    <label style="font-size:11px;color:var(--accent2);font-weight:600;text-transform:uppercase;letter-spacing:1px">🎙 Whisper</label>
-    <div style="display:flex;gap:8px;margin-top:6px">
-      <select id="sWhisperModel" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
-        <option value="breeze-asr-25">Breeze-ASR-25（最準，需 GPU）</option>
-        <option value="large-v3">large-v3</option>
-        <option value="medium">medium</option>
-        <option value="small">small（無 GPU）</option>
-        <option value="base">base</option>
-        <option value="tiny">tiny</option>
-      </select>
+    <label style="font-size:11px;color:var(--accent2);font-weight:600;text-transform:uppercase;letter-spacing:1px">🎙 語音辨識模式</label>
+    <div id="sAsrPicker" style="margin-top:8px;font-size:12px;color:var(--text-muted)">載入中…</div>
+    <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
+      <label for="sWhisperLang" style="font-size:11px;color:var(--text-muted);white-space:nowrap">語言</label>
       <select id="sWhisperLang" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
         <option value="zh">中文</option>
         <option value="en">English</option>
@@ -3247,7 +3377,7 @@ async function loadModalSettings() {
     document.getElementById('sLlmApiKey').value = d.llm_api_key || '';
     document.getElementById('sLlmBaseUrl').value = d.llm_base_url || '';
     document.getElementById('sLlmModel').value = d.llm_model || '';
-    document.getElementById('sWhisperModel').value = d.whisper_model || 'breeze-asr-25';
+    loadSettingsAsrPicker();
     document.getElementById('sWhisperLang').value = d.whisper_language || 'zh';
     document.getElementById('sSilenceSec').value = d.silence_threshold_sec || 3.0;
     document.getElementById('sMaxChunkSec').value = d.max_chunk_duration_sec || 20.0;
@@ -3290,12 +3420,26 @@ async function loadModalSettings() {
   }
 }
 
+// 設定頁的語音辨識模式：預選目前的模式（手動改過 .env 對不上任何模式時不預選，存檔也不會改動）
+let settingsAsr = null;   // { picker, current }
+async function loadSettingsAsrPicker() {
+  const box = document.getElementById('sAsrPicker');
+  settingsAsr = null;
+  try {
+    const data = await fetchAsrPresets();
+    settingsAsr = { picker: renderAsrPicker(box, data, data.current), current: data.current };
+  } catch (e) {
+    box.textContent = '⚠️ 無法載入語音辨識模式，維持目前設定。';
+  }
+}
+
 async function saveModalSettings() {
+  const sel = settingsAsr && settingsAsr.picker.selected();
   const body = {
     llm_provider: document.getElementById('sLlmProvider').value,
     llm_model: document.getElementById('sLlmModel').value,
     llm_base_url: document.getElementById('sLlmBaseUrl').value,
-    whisper_model: document.getElementById('sWhisperModel').value,
+    ...(sel && sel.id !== settingsAsr.current ? asrPresetBody(sel) : {}),
     whisper_language: document.getElementById('sWhisperLang').value,
     silence_threshold_sec: parseFloat(document.getElementById('sSilenceSec').value),
     max_chunk_duration_sec: parseFloat(document.getElementById('sMaxChunkSec').value),
@@ -3311,6 +3455,7 @@ async function saveModalSettings() {
     const r = await fetch('/api/settings', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
     const d = await r.json();
     toast('✅ ' + d.message, 'success');
+    if (d.asr_changed) toast('🎙 語音辨識模式會在下次開始錄音時套用', 'success');
     if (d.restart_required) toast('⚠️ 部分設定需重啟後生效', 'error');
     toggleSettings();
   } catch (e) {

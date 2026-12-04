@@ -148,6 +148,9 @@ graph TD
 2. **切片**：以 Silero VAD（faster-whisper 內建）判斷人聲，說完後停頓超過 `SILENCE_THRESHOLD_SEC`（預設 1.5 秒）即送出一句；連續說話超過 `MAX_CHUNK_DURATION_SEC`（預設 15 秒）時在換氣空檔切開，不重疊。沒有人聲的音訊直接丟棄。段落時間戳記為開口說話的時間。
    **邊說邊出字**：還在說話的軌道每 1 秒把「到目前為止的這一句」交給轉錄端（`LocalAudioCapture.on_partial`，說話滿 1 秒才開始）。對方正在說話時不送麥克風的暫定片段（可能只是喇叭回音）。
 3. **STT**：`core/audio_pipeline.py` 以單一 worker 依序交由 Faster-Whisper 轉錄（Semaphore 確保 GPU 單一存取；實測兩軌同時轉錄不會更快，見 requirement.md §7.1）。預設模型 Breeze-ASR-25（台灣華語 / 中英夾雜微調，`MODEL_ALIASES` 固定模型庫版本）；一般 Whisper 模型在中文或自動偵測時注入 `initial_prompt="以下是一段會議記錄對話，請務必使用繁體中文（台灣）輸出。"`，Breeze 不注入（本身以繁體訓練，注入反而略降）。
+   **沒有 NVIDIA 顯示卡**：`WHISPER_DEVICE=cuda` 載入失敗時，依序改用 Intel 內顯（`core/openvino_whisper.py`，OpenVINO GenAI 執行 Breeze 的 int8 OpenVINO 版，一律 greedy、開時間戳記分段以補標點）與 CPU（faster-whisper small）。`igpu` 可直接指定 Intel 內顯。實測 Iris Xe：完整課程 95.10%（NVIDIA 95.25%）、處理時間約為語音長度的 0.38、只佔約 1 個 CPU 核心。`cpu` + breeze-asr-25 以 OpenVINO 在 CPU 執行（設定頁「CPU・準確度最高」）。
+
+   **語音辨識模式**（`core/asr_presets.py`）：CPU 三種（速度最快 base、平衡 small、準確度最高 breeze-asr-25 經 OpenVINO）；GPU 三種（省資源 small、速度最快 large-v3-turbo、準確度最高 breeze-asr-25——實測 NVIDIA 上三者出字速度差不多，差別在正確率與顯示卡記憶體），由 `GET /api/settings/asr-presets` 連同硬體偵測結果（NVIDIA、Intel 內顯、CPU 型號與執行緒數）、建議模式與提醒提供給第一次開啟的視窗與設定頁。選擇後只寫入 `WHISPER_MODEL` / `WHISPER_DEVICE` / `WHISPER_COMPUTE_TYPE`；`WhisperTranscriber.apply_settings` 在下次開始錄音前比對設定，有變更就釋放舊模型、重新載入，不必重啟。
    **自動偵測語言共用編碼**：faster-whisper 自動偵測語言時會把同一段音訊送進編碼器兩次（偵測一次、轉錄一次）；`share_detection_encoding` 讓兩者送進編碼器的輸入完全相同並沿用偵測時的結果，轉錄文字逐字不變。實測 CPU 上轉錄快約 33%（small / Breeze），顯示卡上快 12～16%。
    **暫定文字**：暫定片段以 greedy 解碼轉錄，經 WebSocket 推送 `transcript_partial`（不寫入 DB）；正式語句一律優先，佇列中有正式語句時暫定片段排到後面；同一說話者只處理最新一份，這句已排入正式轉錄後，過時的暫定文字丟棄。這句最後沒有正式文字（雜音、回音）時推送空的 `transcript_partial` 讓畫面清除。前端每位說話者一行淡色斜體，收到該說話者的 `transcript` 時移除。只用 CPU 時，每份暫定文字算完（花 d 秒）休息 d × `CPU_PARTIAL_REST_RATIO`（0.5）秒才算下一份，避免整段會議 CPU 被暫定文字佔滿、正式文字一直排隊；顯示卡上不休息。
 4. **品質檢查**：`core/stt_quality_guard.py` 過濾重複 n-gram、字數異常、靜音幻覺。

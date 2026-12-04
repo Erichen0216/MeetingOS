@@ -22,6 +22,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from backend.config import Settings
+from backend.core import openvino_whisper
 from backend.core.echo_filter import EchoFilter, normalize_text, ordered_match_ratio
 from backend.core.stt_quality_guard import STTQualityGuard
 from backend.core.zh_text import punctuate_spaced, to_traditional_transcript
@@ -120,6 +121,7 @@ _CPU_MODEL = "small"
 # 正式文字最慢一成 26.5 秒、約佔 3.4 核心，各項都優於改版前（3.0 秒 / 29.8 秒 / 4 核心全滿）；
 # 1.0 倍更省 CPU（3.0 核心），但暫定文字更新變慢（3.4 秒）。
 CPU_PARTIAL_REST_RATIO = 0.5
+RESTING_DEVICES = {"cpu", "openvino-cpu"}   # 暫定文字要休息的裝置（WhisperTranscriber.device）
 
 
 def _is_large_model(name: str) -> bool:
@@ -179,44 +181,81 @@ class WhisperTranscriber:
         self._lock = threading.Semaphore(1)  # GPU 單一存取
         self._loaded = False
         self._model_name: Optional[str] = None   # 實際載入的模型（CPU 時可能改用 small）
-        self.device: Optional[str] = None        # 實際使用的裝置（cuda 載入失敗時為 cpu）
+        self.device: Optional[str] = None        # 實際使用的裝置：cuda / igpu / cpu / openvino-cpu
 
     def load(self):
-        """懶載入 Whisper 模型"""
+        """懶載入 Whisper 模型
+
+        裝置（WHISPER_DEVICE）：
+          cuda：NVIDIA 顯示卡；載入失敗（沒有 NVIDIA 顯示卡 / CUDA）時依序改用 Intel 內顯、CPU，
+                避免第一次使用就無法錄音
+          igpu：Intel 內顯（OpenVINO，見 core/openvino_whisper.py）；沒有 Intel 內顯或模型不支援時改用 CPU
+          cpu ：CPU。Breeze 以 OpenVINO 在 CPU 執行（設定頁「CPU・準確度最高」，使用者明確選擇才會用）；
+                其他大模型跟不上即時，改用 small
+        """
         if self._loaded:
             return
-        from faster_whisper import WhisperModel
         name = self.settings.whisper_model
         device = self.settings.whisper_device
-        if device == "cpu" and _is_large_model(name):
-            logger.warning(f"{name} is too slow for real-time transcription on CPU; using {_CPU_MODEL}.")
-            name = _CPU_MODEL
-        repo, revision = MODEL_ALIASES.get(name, (name, None))
-        logger.info(f"Loading faster-whisper {name} "
-                     f"(device={device}, compute={self.settings.whisper_compute_type}); "
-                     f"first use of a model downloads it (large models ~1.6 GB)")
-        try:
-            self._model = WhisperModel(
-                repo,
-                revision=revision,
-                device=device,
-                compute_type=self.settings.whisper_compute_type,
-            )
-            self._model_name = name
-            self.device = device
-        except Exception as e:
-            if device == "cpu":
-                raise
-            # 預設 cuda；沒有 NVIDIA 顯示卡 / CUDA 時改用 CPU，避免第一次使用就無法錄音
-            cpu_name = _CPU_MODEL if _is_large_model(name) else name
-            logger.warning(f"Failed to load Whisper on {device} ({e}); "
-                           f"falling back to CPU (int8, {cpu_name}).")
-            self._model = WhisperModel(cpu_name, device="cpu", compute_type="int8")
-            self._model_name = cpu_name
-            self.device = "cpu"
+        if device == "cpu":
+            if not self._load_openvino(name, "CPU"):
+                self._load_cpu(name)
+        elif device == "igpu":
+            if not self._load_openvino(name, openvino_whisper.intel_gpu()):
+                self._load_cpu(name)
+        else:
+            try:
+                self._load_ct2(name, device, self.settings.whisper_compute_type)
+            except Exception as e:
+                logger.warning(f"Failed to load Whisper on {device} ({e}); trying Intel GPU, then CPU.")
+                if not self._load_openvino(name, openvino_whisper.intel_gpu()):
+                    self._load_cpu(name)
         share_detection_encoding(self._model)
         self._loaded = True
-        logger.info("Whisper model loaded.")
+        logger.info(f"Whisper model loaded ({self._model_name} on {self.device}).")
+
+    def apply_settings(self, model: str, device: str, compute_type: str) -> bool:
+        """設定頁改了模型 / 裝置 / 精度：下次 load() 改用新設定（不必重啟程式）。
+        只在沒有錄音時呼叫（開始錄音前）；回傳是否有變更"""
+        s = self.settings
+        if (s.whisper_model, s.whisper_device, s.whisper_compute_type) == (model, device, compute_type):
+            return False
+        logger.info(f"Whisper settings changed: {s.whisper_model}/{s.whisper_device} -> {model}/{device}")
+        s.whisper_model, s.whisper_device, s.whisper_compute_type = model, device, compute_type
+        self._model, self._loaded, self._model_name, self.device = None, False, None, None
+        return True
+
+    def _load_ct2(self, name: str, device: str, compute_type: str):
+        """faster-whisper（CTranslate2）"""
+        from faster_whisper import WhisperModel
+        repo, revision = MODEL_ALIASES.get(name, (name, None))
+        logger.info(f"Loading faster-whisper {name} (device={device}, compute={compute_type}); "
+                    f"first use of a model downloads it (large models ~1.6 GB)")
+        self._model = WhisperModel(repo, revision=revision, device=device, compute_type=compute_type)
+        self._model_name, self.device = name, device
+
+    def _load_cpu(self, name: str):
+        if _is_large_model(name):
+            logger.warning(f"{name} is too slow for real-time transcription on CPU; using {_CPU_MODEL}.")
+            name = _CPU_MODEL
+        # 使用者指定 CPU 時依設定的精度；從其他裝置退回時一律 int8
+        compute = self.settings.whisper_compute_type if self.settings.whisper_device == "cpu" else "int8"
+        self._load_ct2(name, "cpu", compute)
+
+    def _load_openvino(self, name: str, ov_device: Optional[str]) -> bool:
+        """OpenVINO（ov_device 例：GPU.0 / CPU）；沒有裝置、模型不支援或載入失敗時回傳 False"""
+        if not ov_device or name not in openvino_whisper.OPENVINO_MODELS:
+            return False
+        try:
+            logger.info(f"Loading OpenVINO {name} on {ov_device}; first use downloads ~1.6 GB "
+                        f"and compiles the model (GPU ~30 s, cached afterwards)")
+            self._model = openvino_whisper.OpenVINOWhisper(openvino_whisper.model_dir(name), ov_device)
+        except Exception as e:
+            logger.warning(f"Failed to load OpenVINO {name} on {ov_device}: {e}")
+            return False
+        self._model_name = name
+        self.device = "igpu" if ov_device.startswith("GPU") else "openvino-cpu"
+        return True
 
     def _parse_languages(self) -> list[str | None]:
         """
@@ -381,7 +420,7 @@ class AudioPipeline:
         self._finals_waiting = 0
         self._partial_shown = set()
         self.partial_rest_ratio = (CPU_PARTIAL_REST_RATIO
-                                   if getattr(self.transcriber, "device", None) == "cpu" else 0.0)
+                                   if getattr(self.transcriber, "device", None) in RESTING_DEVICES else 0.0)
         self._partial_rest_until = 0.0
         if self._partial_timer:
             self._partial_timer.cancel()

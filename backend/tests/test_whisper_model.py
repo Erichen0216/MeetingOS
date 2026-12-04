@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from backend.config import Settings
+from backend.core import openvino_whisper
 from backend.core.audio_pipeline import MODEL_ALIASES, WhisperTranscriber
 
 
@@ -27,7 +28,12 @@ def loads(monkeypatch):
         def detect_language(self, audio=None, features=None, **kw):
             return "zh", 1.0, []
 
+    def no_openvino_model(name):
+        raise RuntimeError("OpenVINO model not available in tests")
+
     monkeypatch.setattr(faster_whisper, "WhisperModel", FakeModel)
+    monkeypatch.setattr(openvino_whisper, "intel_gpu", lambda: None)   # 不偵測本機硬體
+    monkeypatch.setattr(openvino_whisper, "model_dir", no_openvino_model)   # 不下載
     return calls, fail_on
 
 
@@ -65,8 +71,9 @@ def test_small_model_keeps_its_size_on_cpu_fallback(loads):
     assert calls[-1] == ("medium", "cpu", "int8", None)
 
 
-@pytest.mark.parametrize("model", ["breeze-asr-25", "large-v3"])
+@pytest.mark.parametrize("model", ["breeze-asr-25", "large-v3", "large-v3-turbo"])
 def test_large_model_on_cpu_setting_uses_small(loads, model):
+    """沒有 OpenVINO 版（或 OpenVINO 載入失敗）的大模型，在 CPU 上改用 small"""
     calls, _ = loads
     _load(model, device="cpu", compute="int8")
     assert calls == [("small", "cpu", "int8", None)]
@@ -208,3 +215,189 @@ def test_model_without_these_methods_is_left_alone():
     m = Other()
     share_detection_encoding(m)                             # 不丟例外
     assert not hasattr(m, "encode")
+
+
+# ── Intel 內顯（OpenVINO）：裝置選擇 ──────────────────────────
+
+@pytest.fixture
+def ov(monkeypatch, loads):
+    """假的 OpenVINO：has_gpu / fail 控制偵測結果與載入成敗；回傳建立紀錄"""
+    created, state = [], {"gpu": "GPU.0", "fail": False}
+
+    class FakeOV:
+        def __init__(self, path, device):
+            if state["fail"]:
+                raise RuntimeError("GPU plugin error")
+            created.append((path, device))
+
+    monkeypatch.setattr(openvino_whisper, "intel_gpu", lambda: state["gpu"])
+    monkeypatch.setattr(openvino_whisper, "model_dir", lambda name: f"/models/{name}")
+    monkeypatch.setattr(openvino_whisper, "OpenVINOWhisper", FakeOV)
+    return created, state, loads[0], loads[1]
+
+
+def _tr(model, device):
+    tr = WhisperTranscriber(Settings(whisper_model=model, whisper_device=device,
+                                     whisper_compute_type="int8_float16"))
+    tr.load()
+    return tr
+
+
+def test_no_nvidia_uses_intel_gpu_for_breeze(ov):
+    """沒有 NVIDIA 顯示卡 → 先試 Intel 內顯（Breeze 正確率不變），不必退回 small"""
+    created, _, ct2_calls, fail_on = ov
+    fail_on.add("cuda")
+    tr = _tr("breeze-asr-25", "cuda")
+    assert created == [("/models/breeze-asr-25", "GPU.0")]
+    assert tr.device == "igpu" and tr._model_name == "breeze-asr-25"
+    assert [c[1] for c in ct2_calls] == ["cuda"]                       # 沒有再載入 CPU 模型
+
+
+def test_no_nvidia_and_no_intel_gpu_falls_back_to_cpu_small(ov):
+    created, state, ct2_calls, fail_on = ov
+    fail_on.add("cuda")
+    state["gpu"] = None
+    tr = _tr("breeze-asr-25", "cuda")
+    assert not created
+    assert ct2_calls[-1] == ("small", "cpu", "int8", None) and tr.device == "cpu"
+
+
+def test_intel_gpu_load_failure_falls_back_to_cpu(ov):
+    created, state, ct2_calls, fail_on = ov
+    fail_on.add("cuda")
+    state["fail"] = True
+    tr = _tr("breeze-asr-25", "cuda")
+    assert ct2_calls[-1] == ("small", "cpu", "int8", None) and tr.device == "cpu"
+
+
+def test_igpu_setting_uses_openvino_directly(ov):
+    created, _, ct2_calls, _ = ov
+    tr = _tr("breeze-asr-25", "igpu")
+    assert created == [("/models/breeze-asr-25", "GPU.0")] and not ct2_calls
+    assert tr.device == "igpu"
+
+
+def test_igpu_setting_with_model_not_converted_uses_cpu(ov):
+    """OpenVINO 只有 Breeze；其他模型改用 CPU"""
+    created, _, ct2_calls, _ = ov
+    tr = _tr("medium", "igpu")
+    assert not created and ct2_calls == [("medium", "cpu", "int8", None)] and tr.device == "cpu"
+
+
+def test_nvidia_available_does_not_touch_openvino(ov):
+    created, _, ct2_calls, _ = ov
+    tr = _tr("breeze-asr-25", "cuda")
+    assert not created and tr.device == "cuda"
+
+
+def test_cpu_setting_with_breeze_runs_openvino_on_cpu(ov):
+    """設定頁「CPU・準確度最高」：Breeze 以 OpenVINO 在 CPU 執行，不改用 small"""
+    created, _, ct2_calls, _ = ov
+    tr = _tr("breeze-asr-25", "cpu")
+    assert created == [("/models/breeze-asr-25", "CPU")] and not ct2_calls
+    assert tr.device == "openvino-cpu" and tr._model_name == "breeze-asr-25"
+
+
+def test_cpu_setting_with_breeze_falls_back_to_small_when_openvino_fails(ov):
+    created, state, ct2_calls, _ = ov
+    state["fail"] = True
+    tr = _tr("breeze-asr-25", "cpu")
+    assert ct2_calls == [("small", "cpu", "int8_float16", None)] and tr.device == "cpu"
+
+
+@pytest.mark.parametrize("model", ["small", "base"])
+def test_cpu_setting_with_small_models_uses_faster_whisper(ov, model):
+    created, _, ct2_calls, _ = ov
+    _tr(model, "cpu")
+    assert not created and ct2_calls == [(model, "cpu", "int8_float16", None)]
+
+
+# ── 設定頁改了模式：下次開始錄音改用新設定（不必重啟）──────────
+
+def test_apply_settings_reloads_with_new_model(ov):
+    created, _, ct2_calls, _ = ov
+    tr = _tr("breeze-asr-25", "cuda")
+    assert tr.apply_settings("small", "cpu", "int8") is True
+    assert not tr._loaded and tr._model is None
+    tr.load()
+    assert ct2_calls[-1] == ("small", "cpu", "int8", None) and tr.device == "cpu"
+
+
+def test_apply_settings_unchanged_keeps_loaded_model(ov):
+    _, _, ct2_calls, _ = ov
+    tr = _tr("breeze-asr-25", "cuda")
+    model = tr._model
+    assert tr.apply_settings("breeze-asr-25", "cuda", "int8_float16") is False
+    assert tr._loaded and tr._model is model and len(ct2_calls) == 1
+
+
+# ── OpenVINOWhisper.transcribe：與 faster-whisper 相容的包裝 ──────────
+
+class FakePipe:
+    def __init__(self, chunks=None, texts=("",), language="zh"):
+        self.cfgs, self.inputs = [], []
+        self.result = type("R", (), {"chunks": chunks, "texts": list(texts), "language": language})()
+
+    def get_generation_config(self):
+        return type("Cfg", (), {})()
+
+    def generate(self, audio, cfg):
+        self.cfgs.append(cfg)
+        self.inputs.append(audio)
+        return self.result
+
+
+def _ov_model(pipe):
+    m = openvino_whisper.OpenVINOWhisper.__new__(openvino_whisper.OpenVINOWhisper)
+    m.device, m._pipe = "GPU.0", pipe
+    return m
+
+
+def _chunk(text):
+    return type("C", (), {"text": text})()
+
+
+def test_openvino_returns_one_segment_per_timestamp_chunk():
+    """分段保留，讓 Breeze 的停頓之後能補上逗號（與 faster-whisper 一致）"""
+    pipe = FakePipe(chunks=[_chunk("大家好"), _chunk(" "), _chunk("今天討論 GPT")])
+    segs, info = _ov_model(pipe).transcribe(np.zeros(16000, dtype=np.float32), language=None,
+                                            beam_size=5, best_of=3, patience=1.5)
+    assert [s.text for s in segs] == ["大家好", "今天討論 GPT"]
+    assert info.language == "zh"
+    cfg = pipe.cfgs[0]
+    assert cfg.num_beams == 1 and cfg.return_timestamps and cfg.task == "transcribe"
+    assert cfg.language is None and cfg.initial_prompt is None
+
+
+def test_openvino_language_and_prompt_are_passed():
+    pipe = FakePipe(chunks=[_chunk("hello")], language="en")
+    _, info = _ov_model(pipe).transcribe(np.zeros(16000, dtype=np.float32), language="en",
+                                         initial_prompt="ChatGPT、自然語言處理")
+    assert pipe.cfgs[0].language == "<|en|>"
+    assert pipe.cfgs[0].initial_prompt == "ChatGPT、自然語言處理"
+    assert info.language == "en"
+
+
+def test_openvino_uses_full_text_when_no_chunks():
+    pipe = FakePipe(chunks=None, texts=["大家好今天討論"])
+    segs, _ = _ov_model(pipe).transcribe(np.zeros(16000, dtype=np.float32))
+    assert [s.text for s in segs] == ["大家好今天討論"]
+
+
+def test_openvino_skips_model_when_vad_finds_no_speech(monkeypatch):
+    monkeypatch.setattr(openvino_whisper, "_speech_only", lambda a, p: a[:0])
+    pipe = FakePipe(chunks=[_chunk("幻覺")])
+    segs, _ = _ov_model(pipe).transcribe(np.zeros(16000, dtype=np.float32), vad_filter=True)
+    assert list(segs) == [] and not pipe.inputs
+
+
+def test_transcriber_output_on_openvino_matches_breeze_style(monkeypatch):
+    """經 WhisperTranscriber：Breeze 在 OpenVINO 上一樣不加中文提示詞、一樣補標點"""
+    monkeypatch.setattr(openvino_whisper, "_speech_only", lambda a, p: a)   # 測試音訊是靜音
+    pipe = FakePipe(chunks=[_chunk("大家好"), _chunk("今天討論 GPT 的訓練方式")])
+    tr = WhisperTranscriber(Settings(whisper_model="breeze-asr-25", whisper_language="auto",
+                                     whisper_initial_prompt=""))
+    tr._model, tr._model_name, tr.device, tr._loaded = _ov_model(pipe), "breeze-asr-25", "igpu", True
+    text, _, _ = tr.transcribe(np.zeros(16000, dtype=np.float32))
+    assert text == "大家好，今天討論 GPT 的訓練方式。"
+    assert pipe.cfgs[0].initial_prompt is None
