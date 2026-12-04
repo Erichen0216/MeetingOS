@@ -148,3 +148,85 @@ def test_partials_disabled_without_callback():
         await p.stop(drain=True)
 
     asyncio.run(run())
+
+
+# ── 只用 CPU 時暫定文字算完要休息（CPU_PARTIAL_REST_RATIO） ──────────
+
+def _rest_run(device, steps, infer_sec=0.1):
+    """steps: [(延遲秒數, "partial" | "final", 文字)]；回傳 [(事件, 文字, 相對時間)] 與每次暫定辨識的 (開始, 結束)"""
+    import time
+
+    import backend.core.audio_pipeline as apm
+
+    async def run():
+        events, calls, texts = [], [], {}
+        p = _pipeline(texts, texts, [])
+
+        async def on_transcript(r):
+            events.append(("final", r.text, time.monotonic() - t0))
+
+        async def on_partial(x):
+            events.append(("partial", x.text, time.monotonic() - t0))
+
+        p.on_transcript, p.on_partial = on_transcript, on_partial
+
+        def fast(a):
+            s = time.monotonic() - t0
+            time.sleep(infer_sec)
+            calls.append((s, time.monotonic() - t0))
+            return texts[id(a)], -0.3, "zh"
+
+        p.transcriber.transcribe_fast = fast
+        p.transcriber.device = device
+        p.start(asyncio.get_running_loop())
+        p._meeting_start_time -= 60
+        t0 = time.monotonic()
+        for delay, kind, text in steps:
+            await asyncio.sleep(delay)
+            audio = _audio(2.0)
+            texts[id(audio)] = text
+            (p.push_chunk if kind == "final" else p.push_partial)(audio, "local_system", "系統音訊", start_ago=2.0)
+        await asyncio.sleep(0.4)
+        await p.stop(drain=True)
+        return events, calls
+
+    saved = apm.CPU_PARTIAL_REST_RATIO
+    apm.CPU_PARTIAL_REST_RATIO = 1.0          # 測機制本身：算多久就休息多久
+    try:
+        return asyncio.run(run())
+    finally:
+        apm.CPU_PARTIAL_REST_RATIO = saved
+
+
+def test_cpu_rest_ratio_is_moderate():
+    """休息倍數：0 = 不休息（CPU 全滿）；太大則暫定文字更新太慢"""
+    from backend.core.audio_pipeline import CPU_PARTIAL_REST_RATIO
+    assert 0 < CPU_PARTIAL_REST_RATIO <= 1.0
+
+
+def test_cpu_partial_rests_as_long_as_it_took():
+    """CPU（倍數 1）：第一份算了 0.1 秒 → 休息 0.1 秒；休息期間送來的暫定片段在休息結束後才算"""
+    events, calls = _rest_run("cpu", [(0, "partial", "大家好"), (0.12, "partial", "大家好今天")])
+    assert [e[1] for e in events] == ["大家好", "大家好今天"]
+    (_, end1), (start2, _) = calls
+    assert start2 - end1 >= 0.09
+
+
+def test_cpu_rest_keeps_only_the_latest_partial():
+    events, calls = _rest_run("cpu", [(0, "partial", "大家好"), (0.11, "partial", "大家好今天"),
+                                      (0.03, "partial", "大家好今天的會議")])
+    assert [e[1] for e in events] == ["大家好", "大家好今天的會議"]
+    assert len(calls) == 2
+
+
+def test_final_is_not_delayed_by_partial_rest():
+    """休息只限暫定文字：休息期間說完的正式語句立即處理"""
+    events, calls = _rest_run("cpu", [(0, "partial", "大家好"), (0.12, "final", "大家好，今天開會。")])
+    final_t = next(t for kind, _, t in events if kind == "final")
+    assert final_t - calls[0][1] < 0.06
+
+
+def test_gpu_partials_do_not_rest():
+    events, calls = _rest_run("cuda", [(0, "partial", "大家好"), (0.12, "partial", "大家好今天")])
+    (_, end1), (start2, _) = calls
+    assert start2 - end1 < 0.05

@@ -214,6 +214,7 @@ python -m backend.main
 | NFR-3 | 安全 | 服務僅供本機存取，拒絕其他網站的請求 | ✅ 跨站 HTTP / WebSocket 一律拒絕；`app.py` 綁 127.0.0.1。⚠️ 直接執行 `backend.main` 時依 `API_HOST`（預設 0.0.0.0）對區網開放，且 API 無認證 |
 | NFR-4 | 機密 | API Key 與個資不進版控、不出現在前端 | ✅ `.gitignore` 排除 `.env` 與 `backend/data/`；提交前 git hook 與 CI 以 `scripts/dev/check_private_files.py` 檢查檔案、金鑰值與個人 email；前端只拿到遮蔽值 |
 | NFR-5 | 延遲 | 說話後 2 秒內在畫面看到文字（暫定文字） | ✅ breeze-asr-25 即時模擬：落後 1.3 秒（中位數），90% ≤ 2.0 秒（FR-2.5） |
+| NFR-5b | 延遲（只用 CPU） | 沒有 NVIDIA 顯示卡時仍能邊說邊出字，且不把 CPU 佔滿 | ⚠️ small、i7-13700H 只用 CPU 即時模擬：暫定文字落後 2.3 秒（改版前 3.6 秒）、約每 2.7 秒更新（3.0 秒）、正式文字最慢一成 26.5 秒（29.8 秒）、佔用約 3.4 核心（4 核心全滿）；正確率仍是 small 的水準（約 81%）。Breeze 在 CPU 上處理短句仍比說話慢，未採用 |
 | NFR-5a | 正確率 | 台灣華語、中英夾雜會議 ≥ 95% | ✅ 台大 ML 課程 95.3%（離線）/ 95.0%（即時模擬）；其他資料見 §2.1 正確率表 |
 | NFR-6 | 穩定 | 長時間錄音不洩漏 VRAM | ✅ small 模型 2 分鐘連續推論 VRAM 無成長（exp1 / exp4） |
 | NFR-7 | 容錯 | RAG 索引、糾錯、LLM 失敗不中斷轉錄 | ✅ 皆為 non-fatal |
