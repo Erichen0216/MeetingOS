@@ -113,9 +113,58 @@ MODEL_ALIASES = {
 # 改用 CPU 時一律換成 small
 _CPU_MODEL = "small"
 
+# 只用 CPU 時，暫定文字每算一次（花 d 秒）至少休息 d × 這個倍數才算下一次。
+# 不休息時 CPU 整段會議被暫定文字佔滿（實測 4 核心全滿）：正式文字要排在暫定文字後面，
+# 視訊會議軟體等其他程式也會被拖慢。顯示卡上暫定文字很快，不休息。
+# 實測（small、i7-13700H 只用 CPU、5 分鐘即時模擬）：0.5 倍時暫定文字約每 2.7 秒更新、
+# 正式文字最慢一成 26.5 秒、約佔 3.4 核心，各項都優於改版前（3.0 秒 / 29.8 秒 / 4 核心全滿）；
+# 1.0 倍更省 CPU（3.0 核心），但暫定文字更新變慢（3.4 秒）。
+CPU_PARTIAL_REST_RATIO = 0.5
+
 
 def _is_large_model(name: str) -> bool:
     return name in MODEL_ALIASES or "large" in name
+
+
+def share_detection_encoding(model) -> None:
+    """自動偵測語言時，讓「偵測語言」與「轉錄第一個 30 秒視窗」共用同一次編碼器運算。
+
+    faster-whisper（1.2）在 language=None 時先把音訊送進編碼器判斷語言，轉錄時又把
+    同一段音訊再編碼一次（偵測的結果沒有傳給轉錄）。編碼器是大模型在 CPU 上最花時間的部分：
+    實測 Breeze-ASR-25 在 CPU（4 執行緒）編碼一個視窗約 4.8 秒，5 秒語音整段轉錄要 12 秒。
+
+    做法（只改這個模型物件，不改套件）：
+      - 偵測語言時去掉特徵最後多出的一格（轉錄時本來就不含這一格），
+        兩次送進編碼器的輸入因此完全相同；
+      - 偵測時的編碼結果記下來，緊接著的下一次編碼若輸入完全相同就直接沿用。
+    輸入完全相同才沿用，結果與重新計算一致；套件日後改版、輸入不同時就照常重新計算。
+    """
+    if not (callable(getattr(model, "encode", None)) and callable(getattr(model, "detect_language", None))):
+        return   # 套件介面不同：不做最佳化，照常轉錄
+    orig_encode, orig_detect = model.encode, model.detect_language
+    state = {"detecting": False, "saved": None}
+
+    def encode(features):
+        saved, state["saved"] = state["saved"], None   # 只給緊接著的下一次編碼用
+        if (saved is not None and saved[0].shape == features.shape
+                and np.array_equal(saved[0], features)):
+            return saved[1]
+        out = orig_encode(features)
+        if state["detecting"]:
+            state["saved"] = (features, out)
+        return out
+
+    def detect_language(audio=None, features=None, **kwargs):
+        if features is not None and features.shape[-1] > 1:
+            features = features[..., :-1]
+        state["detecting"] = True
+        try:
+            return orig_detect(audio=audio, features=features, **kwargs)
+        finally:
+            state["detecting"] = False
+
+    model.encode = encode
+    model.detect_language = detect_language
 
 
 class WhisperTranscriber:
@@ -130,6 +179,7 @@ class WhisperTranscriber:
         self._lock = threading.Semaphore(1)  # GPU 單一存取
         self._loaded = False
         self._model_name: Optional[str] = None   # 實際載入的模型（CPU 時可能改用 small）
+        self.device: Optional[str] = None        # 實際使用的裝置（cuda 載入失敗時為 cpu）
 
     def load(self):
         """懶載入 Whisper 模型"""
@@ -153,6 +203,7 @@ class WhisperTranscriber:
                 compute_type=self.settings.whisper_compute_type,
             )
             self._model_name = name
+            self.device = device
         except Exception as e:
             if device == "cpu":
                 raise
@@ -162,6 +213,8 @@ class WhisperTranscriber:
                            f"falling back to CPU (int8, {cpu_name}).")
             self._model = WhisperModel(cpu_name, device="cpu", compute_type="int8")
             self._model_name = cpu_name
+            self.device = "cpu"
+        share_detection_encoding(self._model)
         self._loaded = True
         logger.info("Whisper model loaded.")
 
@@ -310,6 +363,9 @@ class AudioPipeline:
         self._final_seq: dict = {}       # speaker_id → 已排入佇列的正式語句數
         self._finals_waiting = 0         # 佇列中還沒處理的正式語句數
         self._partial_shown: set = set() # 畫面上目前有暫定文字的 speaker_id
+        self.partial_rest_ratio = 0.0    # 暫定文字算完後的休息倍數（start() 依裝置設定）
+        self._partial_rest_until = 0.0   # time.monotonic()：休息到這個時間才算下一份暫定文字
+        self._partial_timer: Optional[asyncio.TimerHandle] = None
 
     def start(self, loop: Optional[asyncio.AbstractEventLoop] = None):
         """啟動管線"""
@@ -324,6 +380,12 @@ class AudioPipeline:
         self._partials, self._final_seq = {}, {}
         self._finals_waiting = 0
         self._partial_shown = set()
+        self.partial_rest_ratio = (CPU_PARTIAL_REST_RATIO
+                                   if getattr(self.transcriber, "device", None) == "cpu" else 0.0)
+        self._partial_rest_until = 0.0
+        if self._partial_timer:
+            self._partial_timer.cancel()
+        self._partial_timer = None
         self._loop = loop or asyncio.get_event_loop()
         self._worker_task = self._loop.create_task(self._worker())
         logger.info("AudioPipeline started.")
@@ -354,6 +416,9 @@ class AudioPipeline:
                 await task
             except asyncio.CancelledError:
                 pass
+        if self._partial_timer:
+            self._partial_timer.cancel()
+            self._partial_timer = None
         logger.info("AudioPipeline stopped.")
 
     # ── 暫停 / 會議時間 ─────────────────
@@ -448,6 +513,12 @@ class AudioPipeline:
                     # 正式語句優先：排到佇列尾端，等排隊中的正式語句處理完再做
                     self._queue.put_nowait(_PARTIAL)
                     continue
+                rest = self._partial_rest_until - time.monotonic()
+                if rest > 0:
+                    # 休息中（只用 CPU 時）：休息結束再處理；期間新的暫定片段會取代舊的
+                    if self._partial_timer is None:
+                        self._partial_timer = self._loop.call_later(rest, self._wake_partial)
+                    continue
                 speaker_id = next(iter(self._partials))
                 partial, seq = self._partials.pop(speaker_id)
                 await self._handle_partial(partial, seq)
@@ -464,6 +535,10 @@ class AudioPipeline:
                 await self._send_partial(PartialTranscript(speaker_id, speaker_name, "",
                                                            round(timestamp, 2)))
 
+    def _wake_partial(self):
+        self._partial_timer = None
+        self._queue.put_nowait(_PARTIAL)
+
     async def _handle_partial(self, partial, seq: int):
         """產生並送出一份暫定文字"""
         audio, speaker_id, speaker_name, timestamp = partial
@@ -476,6 +551,9 @@ class AudioPipeline:
         except Exception as e:
             logger.warning(f"Partial transcription error: {e}")
             return
+        finally:
+            self._partial_rest_until = (time.monotonic()
+                                        + (time.time() - t0) * self.partial_rest_ratio)
         # 辨識期間這句已經說完並排入正式轉錄：暫定文字已過時
         if self._final_seq.get(speaker_id, 0) != seq or not self._running:
             return

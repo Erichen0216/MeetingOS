@@ -21,6 +21,12 @@ def loads(monkeypatch):
             if device in fail_on:
                 raise RuntimeError("CUDA driver not found")
 
+        def encode(self, features):
+            return features
+
+        def detect_language(self, audio=None, features=None, **kw):
+            return "zh", 1.0, []
+
     monkeypatch.setattr(faster_whisper, "WhisperModel", FakeModel)
     return calls, fail_on
 
@@ -107,3 +113,98 @@ def test_subtitle_style_output_gets_punctuation(monkeypatch, model, out):
     tr = WhisperTranscriber(Settings(whisper_model=model, whisper_device="cuda", whisper_language="auto"))
     text, _, _ = tr.transcribe(np.zeros(16000, dtype=np.float32))
     assert text == out
+
+
+# ── 自動偵測語言時共用編碼器運算（share_detection_encoding） ──────────
+
+class FakeWhisper:
+    """依 faster-whisper 1.2 的呼叫順序：language=None 時先 detect_language（編碼含最後多出的
+    一格特徵的前 30 秒），再逐一 30 秒視窗編碼轉錄（不含那一格）。方法都經由 self 呼叫，
+    與套件相同，所以會用到 share_detection_encoding 換上的版本。"""
+    WINDOW = 3000
+
+    def __init__(self):
+        self.computed = []          # 真正送進編碼器的輸入
+        self.detect_inputs = []
+
+    @staticmethod
+    def _pad(x):
+        return np.pad(x, ((0, 0), (0, FakeWhisper.WINDOW - x.shape[-1])))
+
+    def encode(self, features):
+        self.computed.append(features)
+        return ("encoded", len(self.computed))
+
+    def detect_language(self, audio=None, features=None, **kw):
+        self.detect_inputs.append(features)
+        self.encode(self._pad(features[..., : self.WINDOW]))
+        return "zh", 0.9, []
+
+    def transcribe(self, features, language=None):
+        """回傳每個視窗用到的編碼結果"""
+        if language is None:
+            self.detect_language(features=features, language_detection_segments=1)
+        content = features.shape[-1] - 1
+        return [self.encode(self._pad(features[:, s: min(s + self.WINDOW, content)]))
+                for s in range(0, content, self.WINDOW)]
+
+
+def _features(frames, seed=0):
+    return np.random.default_rng(seed).standard_normal((80, frames + 1)).astype(np.float32)
+
+
+@pytest.fixture
+def model():
+    from backend.core.audio_pipeline import share_detection_encoding
+    m = FakeWhisper()
+    share_detection_encoding(m)
+    return m
+
+
+def test_auto_language_encodes_audio_only_once(model):
+    out = model.transcribe(_features(1500))
+    assert len(model.computed) == 1                         # 原本：偵測一次 + 轉錄一次
+    assert out == [("encoded", 1)]                          # 轉錄沿用偵測時的編碼結果
+
+
+def test_detection_sees_exactly_the_content_frames(model):
+    """去掉最後多出的一格後，偵測與轉錄送進編碼器的輸入相同"""
+    feats = _features(1500)
+    model.transcribe(feats)
+    assert model.detect_inputs[0].shape[-1] == 1500
+    np.testing.assert_array_equal(model.detect_inputs[0], feats[:, :1500])
+
+
+def test_later_windows_of_long_audio_are_still_computed(model):
+    out = model.transcribe(_features(4500))                 # 45 秒：兩個視窗
+    assert len(model.computed) == 2
+    assert out == [("encoded", 1), ("encoded", 2)]
+
+
+def test_explicit_language_is_unaffected(model):
+    model.transcribe(_features(1500), language="zh")
+    assert len(model.computed) == 1 and not model.detect_inputs
+
+
+def test_saved_result_is_not_reused_for_different_audio(model):
+    model.detect_language(features=_features(1500, seed=1))
+    out = model.transcribe(_features(1500, seed=2), language="zh")
+    assert out == [("encoded", 2)]                          # 輸入不同 → 重新計算
+
+
+def test_saved_result_is_used_at_most_once(model):
+    feats = _features(1500)
+    model.transcribe(feats)
+    model.transcribe(feats, language="zh")                  # 同樣的音訊再轉一次：不沿用舊結果
+    assert len(model.computed) == 2
+
+
+def test_model_without_these_methods_is_left_alone():
+    from backend.core.audio_pipeline import share_detection_encoding
+
+    class Other:
+        pass
+
+    m = Other()
+    share_detection_encoding(m)                             # 不丟例外
+    assert not hasattr(m, "encode")
