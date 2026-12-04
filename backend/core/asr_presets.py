@@ -94,7 +94,7 @@ def _cpu_name() -> str:
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                            r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
+                            r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:  # pragma: allowlist secret（Windows 登錄檔路徑，不是金鑰）
             return str(winreg.QueryValueEx(k, "ProcessorNameString")[0]).strip()
     except Exception:
         import platform
