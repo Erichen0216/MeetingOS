@@ -47,6 +47,12 @@ def _core():
     return ov.Core()
 
 
+def available() -> bool:
+    """有沒有安裝 openvino-genai（只檢查套件存在，不載入）"""
+    import importlib.util
+    return importlib.util.find_spec("openvino_genai") is not None
+
+
 def intel_gpu() -> Optional[str]:
     """回傳 Intel 顯示晶片的 OpenVINO 裝置名稱（例如 GPU.0）；沒有、或沒裝 OpenVINO 時回傳 None"""
     try:

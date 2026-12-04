@@ -2319,6 +2319,8 @@ function renderAsrPicker(container, data, initial) {
   };
   const byId = Object.fromEntries(data.presets.map(p => [p.id, p]));
   const hw = data.hardware;
+  // 只有一個選擇（最後點的那張卡片）；切換分頁只是「看看」，不會改變選擇
+  // （原本切分頁會自動改選建議模式，只改別的設定也會默默換掉語音模式）
   let chosen = initial && byId[initial] ? initial : null;
   let side = chosen ? byId[chosen].hardware : (byId[data.recommended] || {}).hardware || 'gpu';
 
@@ -2356,23 +2358,18 @@ function renderAsrPicker(container, data, initial) {
       c.onclick = () => { chosen = p.id; draw(); };
       cards.append(c);
     });
-    foot.textContent = chosen
-      ? '下次開始錄音時套用；第一次使用新模型會先下載。數字為台大課程錄音實測（i7-13700H／RTX 4050），「說完出字」含等待停頓確認說完。'
-      : (initial === null && data.current === null
-          ? '目前是自訂的模型設定，選擇任一模式會取代它。' : '請選擇一個模式。');
+    const sideName = s => (s === 'gpu' ? '顯示卡' : 'CPU');
+    foot.textContent = !chosen
+      ? (initial === null && data.current === null
+          ? '目前是自訂的模型設定，選擇任一模式會取代它；不選則維持不變。' : '點選一個模式。')
+      : byId[chosen].hardware !== side
+        ? `目前選擇：${sideName(byId[chosen].hardware)}・${byId[chosen].label}（切換分頁只是查看，點選卡片才會改變）`
+        : '下次開始錄音時套用；第一次使用新模型會先下載。數字為台大課程錄音實測（i7-13700H／RTX 4050），「說完出字」含等待停頓確認說完。';
   };
-  const switchSide = s => {
-    side = s;
-    if (!chosen || byId[chosen].hardware !== s) {
-      const rec = data.recommended_by_hardware[s];
-      chosen = rec && byId[rec].available ? rec : chosen;
-    }
-    draw();
-  };
-  btnGpu.onclick = () => switchSide('gpu');
-  btnCpu.onclick = () => switchSide('cpu');
+  btnGpu.onclick = () => { side = 'gpu'; draw(); };
+  btnCpu.onclick = () => { side = 'cpu'; draw(); };
   draw();
-  return { selected: () => (chosen && byId[chosen].hardware === side ? byId[chosen] : null) };
+  return { selected: () => (chosen ? byId[chosen] : null) };
 }
 
 // 選定的模式 → 設定 API 欄位
@@ -2492,17 +2489,23 @@ function showSetupWizard(s) {
   };
 
   // 語音辨識模式：預選這台電腦的建議模式；偵測失敗時維持目前設定
-  let asrPicker = null;
+  let asrPicker = null, asrState = askAsr ? 'loading' : 'skip';   // loading / ready / failed / skip
   if (askAsr) {
     fetchAsrPresets()
-      .then(data => { asrPicker = renderAsrPicker($('setupAsr'), data, data.recommended); })
-      .catch(() => { $('setupAsr').textContent = '無法偵測硬體，暫時沿用目前設定，之後可在「設定」中選擇。'; });
+      .then(data => { asrPicker = renderAsrPicker($('setupAsr'), data, data.recommended); asrState = 'ready'; })
+      .catch(() => {
+        asrState = 'failed';
+        $('setupAsr').textContent = '無法偵測硬體，暫時沿用目前設定，之後可在「設定」中選擇。';
+      });
   }
 
   // 略過：兩項都標記為已詢問，維持目前設定
   $('setupSkip').onclick = () => submit({ setup_completed: true, asr_setup_completed: true });
 
   $('setupSave').onclick = async () => {
+    // 偵測完成前不能存：否則會標記「已選過」卻沒寫入任何模式，之後也不再詢問
+    if (asrState === 'loading') return showError('正在偵測硬體，請稍候再按一次。');
+    if (asrState === 'ready' && !asrPicker.selected()) return showError('請點選一個語音辨識模式。');
     const asrBody = askAsr ? { ...asrPresetBody(asrPicker && asrPicker.selected()), asr_setup_completed: true } : {};
     if (!askAi) {
       if (await submit(asrBody)) toast('✅ 語音辨識模式已儲存，下次開始錄音時套用', 'success');
@@ -3251,6 +3254,7 @@ async function saveSettings() {
         <option value="en">English</option>
         <option value="ja">日本語</option>
         <option value="auto">自動偵測</option>
+        <option value="zh,en">中英雙語（各轉一次取較佳）</option>
       </select>
     </div>
   </div>
@@ -3422,14 +3426,18 @@ async function loadModalSettings() {
 
 // 設定頁的語音辨識模式：預選目前的模式（手動改過 .env 對不上任何模式時不預選，存檔也不會改動）
 let settingsAsr = null;   // { picker, current }
+let settingsAsrLoadId = 0;
 async function loadSettingsAsrPicker() {
   const box = document.getElementById('sAsrPicker');
+  const id = ++settingsAsrLoadId;   // 快速關閉再打開：只採用最後一次的結果
   settingsAsr = null;
+  box.textContent = '載入中…';      // 清掉上次的卡片，避免載入期間點了卻存不進去
   try {
     const data = await fetchAsrPresets();
+    if (id !== settingsAsrLoadId) return;
     settingsAsr = { picker: renderAsrPicker(box, data, data.current), current: data.current };
   } catch (e) {
-    box.textContent = '⚠️ 無法載入語音辨識模式，維持目前設定。';
+    if (id === settingsAsrLoadId) box.textContent = '⚠️ 無法載入語音辨識模式，維持目前設定。';
   }
 }
 

@@ -252,8 +252,9 @@ async def update_settings(update: SettingsUpdate):
             # 跳過遮蔽的 key（未修改）
             if field_name == "llm_api_key" and "****" in str(value):
                 continue
-            # 去掉換行與前後空白：貼上金鑰常夾帶換行，會在 .env 中插入額外的設定行
-            str_value = str(value).replace("\r", " ").replace("\n", " ").strip()
+            # 去掉換行與前後空白：貼上金鑰常夾帶換行，會在 .env 中插入額外的設定行。
+            # 用 splitlines：讀取 .env 時 splitlines 也會在  、\x85、\x0b 等字元斷行，要一併去掉
+            str_value = " ".join(str(value).splitlines()).strip()
             if env.get(env_key) != str_value:
                 env[env_key] = str_value
                 os.environ[env_key] = str_value

@@ -8,6 +8,7 @@ import pytest
 
 from backend.config import Settings
 from backend.core import openvino_whisper
+import backend.core.audio_pipeline as apm
 from backend.core.audio_pipeline import MODEL_ALIASES, WhisperTranscriber
 
 
@@ -34,6 +35,8 @@ def loads(monkeypatch):
     monkeypatch.setattr(faster_whisper, "WhisperModel", FakeModel)
     monkeypatch.setattr(openvino_whisper, "intel_gpu", lambda: None)   # 不偵測本機硬體
     monkeypatch.setattr(openvino_whisper, "model_dir", no_openvino_model)   # 不下載
+    monkeypatch.setattr(openvino_whisper, "available", lambda: True)
+    monkeypatch.setattr(apm, "_cuda_available", lambda: "cuda" not in fail_on)   # 不偵測本機顯示卡
     return calls, fail_on
 
 
@@ -250,7 +253,16 @@ def test_no_nvidia_uses_intel_gpu_for_breeze(ov):
     tr = _tr("breeze-asr-25", "cuda")
     assert created == [("/models/breeze-asr-25", "GPU.0")]
     assert tr.device == "igpu" and tr._model_name == "breeze-asr-25"
-    assert [c[1] for c in ct2_calls] == ["cuda"]                       # 沒有再載入 CPU 模型
+    assert ct2_calls == []                        # 偵測不到 CUDA 就不試 CT2，也沒有再載入 CPU 模型
+
+
+def test_cuda_load_failure_with_device_present_still_falls_back(ov, monkeypatch):
+    """偵測得到 CUDA 但載入失敗（驅動版本不符等）：照樣依序退回 Intel 內顯"""
+    created, _, ct2_calls, fail_on = ov
+    fail_on.add("cuda")
+    monkeypatch.setattr(apm, "_cuda_available", lambda: True)
+    tr = _tr("breeze-asr-25", "cuda")
+    assert [c[1] for c in ct2_calls] == ["cuda"] and tr.device == "igpu"
 
 
 def test_no_nvidia_and_no_intel_gpu_falls_back_to_cpu_small(ov):
@@ -302,14 +314,14 @@ def test_cpu_setting_with_breeze_falls_back_to_small_when_openvino_fails(ov):
     created, state, ct2_calls, _ = ov
     state["fail"] = True
     tr = _tr("breeze-asr-25", "cpu")
-    assert ct2_calls == [("small", "cpu", "int8_float16", None)] and tr.device == "cpu"
+    assert ct2_calls == [("small", "cpu", "int8", None)] and tr.device == "cpu"   # GPU 精度在 CPU 上改 int8
 
 
 @pytest.mark.parametrize("model", ["small", "base"])
 def test_cpu_setting_with_small_models_uses_faster_whisper(ov, model):
     created, _, ct2_calls, _ = ov
     _tr(model, "cpu")
-    assert not created and ct2_calls == [(model, "cpu", "int8_float16", None)]
+    assert not created and ct2_calls == [(model, "cpu", "int8", None)]
 
 
 # ── 設定頁改了模式：下次開始錄音改用新設定（不必重啟）──────────
@@ -401,3 +413,45 @@ def test_transcriber_output_on_openvino_matches_breeze_style(monkeypatch):
     text, _, _ = tr.transcribe(np.zeros(16000, dtype=np.float32))
     assert text == "大家好，今天討論 GPT 的訓練方式。"
     assert pipe.cfgs[0].initial_prompt is None
+
+
+# ── AGY 審查後修正 ──────────────────────────
+
+def test_no_cuda_device_skips_ct2_attempt(ov):
+    """沒有 NVIDIA 時不先試 CT2：faster-whisper 會先下載 1.6 GB 才發現沒有 CUDA"""
+    created, _, ct2_calls, fail_on = ov
+    fail_on.add("cuda")
+    tr = _tr("breeze-asr-25", "cuda")
+    assert ct2_calls == [] and created == [("/models/breeze-asr-25", "GPU.0")] and tr.device == "igpu"
+
+
+@pytest.mark.parametrize("compute, expect", [("int8_float16", "int8"), ("float16", "int8"),
+                                             ("float32", "float32"), ("int8", "int8")])
+def test_cpu_uses_supported_compute_type(loads, compute, expect):
+    """CPU 不支援 int8_float16 / float16（實測 CTranslate2 直接丟 ValueError、無法錄音）"""
+    calls, _ = loads
+    _load("small", device="cpu", compute=compute)
+    assert calls == [("small", "cpu", expect, None)]
+
+
+def test_openvino_not_installed_skips_download(ov, monkeypatch):
+    created, _, ct2_calls, _ = ov
+    asked = []
+    monkeypatch.setattr(openvino_whisper, "available", lambda: False)
+    monkeypatch.setattr(openvino_whisper, "model_dir", lambda name: asked.append(name) or "/x")
+    tr = _tr("breeze-asr-25", "cpu")
+    assert asked == [] and not created and ct2_calls[-1][0] == "small" and tr.device == "cpu"
+
+
+def test_apply_settings_waits_for_running_transcription(ov):
+    """上一場停止逾時、轉錄還在跑：換模型要等它做完（取得轉錄鎖）"""
+    import threading
+    tr = _tr("breeze-asr-25", "cuda")
+    tr._lock.acquire()                                   # 模擬轉錄中
+    done = threading.Event()
+    t = threading.Thread(target=lambda: (tr.apply_settings("small", "cpu", "int8"), done.set()))
+    t.start()
+    assert not done.wait(0.2) and tr._loaded             # 還在等，舊模型不動
+    tr._lock.release()
+    t.join(2)
+    assert done.is_set() and not tr._loaded and tr.settings.whisper_model == "small"

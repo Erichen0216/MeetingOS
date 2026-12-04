@@ -202,15 +202,20 @@ async def _start_local_recording(body: dict = None) -> dict:
     # 首次錄音需 import + 載入 Whisper（約 10 秒以上）；放到 worker thread，
     # 避免期間整個後端（含 /api/status、WebSocket）停止回應
     # 專有名詞提示在設定面板修改後，下次開始錄音即生效（不必重啟）
-    # 語音辨識模式（模型 / 裝置 / 精度）同樣下次開始錄音即生效：設定變了就重新載入模型
+    # 語言、語音辨識模式（模型 / 裝置 / 精度）同樣下次開始錄音即生效：設定變了就重新載入模型
     fresh = load_settings()
     audio_pipeline.settings.whisper_initial_prompt = fresh.whisper_initial_prompt
-    audio_pipeline.transcriber.apply_settings(fresh.whisper_model, fresh.whisper_device,
-                                              fresh.whisper_compute_type)
+    audio_pipeline.settings.whisper_language = fresh.whisper_language
+    transcriber = audio_pipeline.transcriber
+
+    def apply_and_load():
+        # 背景執行緒：apply_settings 要等轉錄鎖（上一場可能還在轉錄最後一段），不能卡住事件迴圈
+        transcriber.apply_settings(fresh.whisper_model, fresh.whisper_device, fresh.whisper_compute_type)
+        transcriber.load()
 
     loop = asyncio.get_event_loop()
     try:
-        await loop.run_in_executor(None, audio_pipeline.transcriber.load)
+        await loop.run_in_executor(None, apply_and_load)
         # 人聲偵測模型（切段用）首次載入約 3 秒；先載好，第一句才不會延遲
         from backend.core.segmenter import warmup_vad
         await loop.run_in_executor(None, warmup_vad)
