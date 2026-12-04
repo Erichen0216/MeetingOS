@@ -87,6 +87,15 @@ def test_newline_cannot_inject_env_line(isolated):
     assert client.get("/api/settings").json()["enable_correction"] is False
 
 
+@pytest.mark.parametrize("sep", [" ", " ", "", "", ""])
+def test_unicode_line_separator_cannot_inject_env_line(isolated, sep):
+    """讀取 .env 用 splitlines，這些字元也會斷行"""
+    client, env_file = isolated
+    client.put("/api/settings", json={"my_speaker_name": f"王小明{sep}ENABLE_CORRECTION=True"})
+    assert client.get("/api/settings").json()["enable_correction"] is False
+    assert not any(l.startswith("ENABLE_CORRECTION") for l in env_file.read_text(encoding="utf-8").splitlines())
+
+
 def test_masked_key_is_not_written_back(isolated):
     client, env_file = isolated
     client.put("/api/settings", json={"llm_api_key": "real-key-abcdefgh1234"})  # pragma: allowlist secret

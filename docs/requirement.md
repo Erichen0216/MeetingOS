@@ -119,7 +119,7 @@ python -m backend.main
 | `WHISPER_MODEL` | `breeze-asr-25` | 下次開始錄音 | breeze-asr-25 / large-v3-turbo / large-v3 / medium / small / base / tiny。breeze-asr-25 = Breeze-ASR-25 int8（固定模型庫版本，首次使用下載約 1.6 GB）。通常由設定頁「語音辨識模式」寫入（FR-7.5） |
 | `WHISPER_DEVICE` | `cuda` | 下次開始錄音 | cuda / igpu / cpu；cuda 載入失敗（沒有 NVIDIA 顯示卡）時依序改用 Intel 內顯（OpenVINO，僅 breeze-asr-25）、CPU small int8。cpu + breeze-asr-25 以 OpenVINO 在 CPU 執行（失敗時改用 small），其他 large 類模型在 CPU 上改用 small |
 | `WHISPER_COMPUTE_TYPE` | `int8_float16` | 下次開始錄音 | |
-| `WHISPER_LANGUAGE` | `auto` | 重啟 | `zh,en` 會雙語各轉一次取信心較高者 |
+| `WHISPER_LANGUAGE` | `auto` | 下次開始錄音 | `zh,en` 會雙語各轉一次取信心較高者 |
 | `WHISPER_INITIAL_PROMPT` | 空 | 下次開始錄音 | 專有名詞提示（設定面板可改），例：「ChatGPT、自然語言處理」。一般 Whisper 模型在中文 / auto 時另外自動前綴「請使用繁體中文（台灣）輸出」；breeze-asr-25 不前綴（本身以繁體訓練，前綴反而略降） |
 | `SILENCE_THRESHOLD_SEC` | `1.5` | 下次開始錄音 | 停頓斷句秒數 |
 | `MAX_CHUNK_DURATION_SEC` | `15.0` | 下次開始錄音 | 連續說話時的切片上限（在換氣空檔切開、不重疊）。較長的切片上下文較多：breeze-asr-25 由 10 秒改 15 秒正確率 +0.2%；即時感由暫定文字提供（FR-2.5） |
@@ -193,6 +193,7 @@ python -m backend.main
 - FR-7.5 語音辨識模式：第一次開啟的視窗（`ASR_SETUP_COMPLETED` 未設定時，舊使用者也會被問一次）與設定頁提供「顯示卡（GPU）/ 只用 CPU」各三種模式（`core/asr_presets.py`）：CPU 為速度最快、平衡、準確度最高；GPU 為省資源、速度最快、準確度最高（NVIDIA 上三種出字速度差不多，以顯示卡記憶體區分）。每個模式並列正確率、邊說邊出字落後、說完多久出字、佔用、下載大小與一句說明。
   - 偵測這台電腦的 NVIDIA 顯示卡、Intel 內顯、CPU 型號與執行緒數：預選建議模式（有顯示卡 → GPU 準確度最高；只有 CPU → 8 執行緒以上平衡、以下速度最快）；不能用的模式停用並說明原因（Intel 內顯只支援準確度最高）；可能跟不上的模式加註提醒（CPU 準確度最高 < 12 執行緒、平衡 < 8 執行緒、AMD CPU 未實測）。
   - 只寫入 `WHISPER_MODEL` / `WHISPER_DEVICE` / `WHISPER_COMPUTE_TYPE`；手動改過而對不上任何模式時顯示為自訂，未重新選擇時存檔不改動。
+  - 只有一個選擇（最後點選的卡片）；切換 GPU / CPU 分頁只是查看，不會改變選擇。第一次開啟的視窗在硬體偵測完成、且選定模式前不能儲存。
 
 ### FR-9 輸出語言：一律繁體中文
 - FR-9.1 所有呈現給使用者的文字一律為繁體中文（台灣字形）：逐字稿、即時糾錯結果、會議摘要、AI 問答（串流與非串流）、API 錯誤訊息、匯出檔。

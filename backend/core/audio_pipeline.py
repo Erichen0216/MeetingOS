@@ -128,6 +128,24 @@ def _is_large_model(name: str) -> bool:
     return name in MODEL_ALIASES or "large" in name
 
 
+def _cuda_available() -> bool:
+    """有沒有可用的 NVIDIA 顯示卡（CUDA）；無法判斷時當作有，照常嘗試載入"""
+    try:
+        import ctranslate2
+        return ctranslate2.get_cuda_device_count() > 0
+    except Exception:
+        return True
+
+
+def _cpu_compute_types() -> set:
+    """CPU 支援的精度（例：int8、int8_float32、float32；不含 int8_float16 / float16）"""
+    try:
+        import ctranslate2
+        return set(ctranslate2.get_supported_compute_types("cpu"))
+    except Exception:
+        return {"int8", "float32"}
+
+
 def share_detection_encoding(model) -> None:
     """自動偵測語言時，讓「偵測語言」與「轉錄第一個 30 秒視窗」共用同一次編碼器運算。
 
@@ -205,6 +223,9 @@ class WhisperTranscriber:
                 self._load_cpu(name)
         else:
             try:
+                # 沒有 NVIDIA 時不要先試：faster-whisper 會先下載 CT2 模型（大模型約 1.6 GB）才發現沒有 CUDA
+                if device == "cuda" and not _cuda_available():
+                    raise RuntimeError("no CUDA device detected")
                 self._load_ct2(name, device, self.settings.whisper_compute_type)
             except Exception as e:
                 logger.warning(f"Failed to load Whisper on {device} ({e}); trying Intel GPU, then CPU.")
@@ -216,13 +237,17 @@ class WhisperTranscriber:
 
     def apply_settings(self, model: str, device: str, compute_type: str) -> bool:
         """設定頁改了模型 / 裝置 / 精度：下次 load() 改用新設定（不必重啟程式）。
-        只在沒有錄音時呼叫（開始錄音前）；回傳是否有變更"""
+        在開始錄音前、於背景執行緒呼叫；回傳是否有變更。
+        取得轉錄鎖：上一場停止時若等待逾時，仍在執行的轉錄會先完成，才換掉模型"""
         s = self.settings
         if (s.whisper_model, s.whisper_device, s.whisper_compute_type) == (model, device, compute_type):
             return False
-        logger.info(f"Whisper settings changed: {s.whisper_model}/{s.whisper_device} -> {model}/{device}")
-        s.whisper_model, s.whisper_device, s.whisper_compute_type = model, device, compute_type
-        self._model, self._loaded, self._model_name, self.device = None, False, None, None
+        with self._lock:
+            logger.info(f"Whisper settings changed: {s.whisper_model}/{s.whisper_device} -> {model}/{device}")
+            s.whisper_model, s.whisper_device, s.whisper_compute_type = model, device, compute_type
+            self._model, self._loaded, self._model_name, self.device = None, False, None, None
+            import gc
+            gc.collect()   # 先釋放舊模型（顯示卡記憶體），再載入新模型
         return True
 
     def _load_ct2(self, name: str, device: str, compute_type: str):
@@ -238,13 +263,20 @@ class WhisperTranscriber:
         if _is_large_model(name):
             logger.warning(f"{name} is too slow for real-time transcription on CPU; using {_CPU_MODEL}.")
             name = _CPU_MODEL
-        # 使用者指定 CPU 時依設定的精度；從其他裝置退回時一律 int8
+        # 使用者指定 CPU 時依設定的精度；從其他裝置退回時一律 int8。
+        # CPU 不支援的精度（int8_float16 / float16，GPU 用的預設值）會讓載入直接失敗，改用 int8
         compute = self.settings.whisper_compute_type if self.settings.whisper_device == "cpu" else "int8"
+        if compute not in _cpu_compute_types():
+            logger.warning(f"compute_type {compute} is not supported on CPU; using int8.")
+            compute = "int8"
         self._load_ct2(name, "cpu", compute)
 
     def _load_openvino(self, name: str, ov_device: Optional[str]) -> bool:
         """OpenVINO（ov_device 例：GPU.0 / CPU）；沒有裝置、模型不支援或載入失敗時回傳 False"""
         if not ov_device or name not in openvino_whisper.OPENVINO_MODELS:
+            return False
+        if not openvino_whisper.available():   # 沒裝 openvino-genai：不要先下載 1.55 GB 才失敗
+            logger.warning("openvino-genai is not installed; skipping OpenVINO.")
             return False
         try:
             logger.info(f"Loading OpenVINO {name} on {ov_device}; first use downloads ~1.6 GB "
