@@ -89,11 +89,15 @@ class TestSTTQualityGuard:
         assert "repeat_hallucination" in result["issues"]
         assert result["text"] == ""
 
-    def test_check_fails_on_timeout(self):
+    def test_slow_inference_keeps_text(self):
+        """轉錄很慢（弱 CPU 跑大模型）不是品質問題：保留文字，只提出警告。
+        原本列為 timeout 整段丟棄，已經轉好的內容白白遺失"""
         audio = self._make_audio()
         result = self.guard.check("正常文字", audio, inference_time_sec=100.0)
-        assert result["passed"] is False
-        assert "timeout" in result["issues"]
+        assert result["passed"] is True
+        assert result["text"] == "正常文字"
+        assert result["warnings"] == ["slow"]
+        assert self.guard.check("正常文字", audio, inference_time_sec=1.0)["warnings"] == []
 
     def test_check_fails_on_silent_hallucination(self):
         audio = self._make_silent()
@@ -239,6 +243,24 @@ class TestPipelineStopDrain:
             return results
 
         assert asyncio.run(run()) == ["第1段", "第2段", "第3段"]
+
+    def test_slow_transcription_is_kept(self):
+        """轉錄耗時超過上限（弱 CPU）：原本整段丟棄，現在保留文字"""
+        import asyncio
+        from backend.core.stt_quality_guard import STTQualityGuard
+
+        async def run():
+            results = []
+            p = self._pipeline(results)
+            p.quality_guard = STTQualityGuard()          # 用真正的品質檢查
+            p.quality_guard.MAX_INFERENCE_SEC = 0.01     # 每段推論 0.05 秒 → 都算「很慢」
+            p.start(asyncio.get_running_loop())
+            for n in (1, 2):
+                p.push_chunk(self._chunk(n), "local_system", "系統音訊")
+            await p.stop(drain=True)
+            return results
+
+        assert asyncio.run(run()) == ["第1段", "第2段"]
 
     def test_shutdown_does_not_wait(self):
         import asyncio
