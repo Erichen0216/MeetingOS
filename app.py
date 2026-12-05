@@ -5,11 +5,13 @@ MeetingOS — 桌面應用程式啟動器
 依賴：pip install pywebview
 """
 
+import json
 import sys
 import os
 import threading
 import time
 import logging
+import urllib.request
 
 # 確保從專案根目錄 import
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -88,6 +90,27 @@ def wait_for_server(port: int, server_thread: threading.Thread, timeout=15):
     return False
 
 
+def stop_recording_on_exit(port: int, timeout: float = 120.0):
+    """視窗關閉時若還在錄音：停止錄音並等最後一段轉錄完，會議才會標記為完成。
+
+    原本直接結束程式：最後一段語音遺失，會議在資料庫裡永遠停在「錄音中」。
+    """
+    base = f"http://{HOST}:{port}"
+    try:
+        with urllib.request.urlopen(f"{base}/api/status", timeout=5) as r:
+            state = json.load(r).get("recording_state")
+        if state not in ("recording", "paused"):
+            return
+        logger.info("Window closed while recording: stopping and saving the last segment...")
+        req = urllib.request.Request(f"{base}/api/local-recording/stop", data=b"{}", method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            logger.info(f"Recording saved: {json.load(r).get('meeting_id')}")
+    except Exception as e:
+        # 收尾失敗時，下次啟動會由後端把卡在「錄音中」的會議收尾（recover_unfinished_meetings）
+        logger.warning(f"Failed to stop recording on exit: {type(e).__name__}")
+
+
 def main():
     try:
         import webview
@@ -128,6 +151,7 @@ def main():
     )
 
     logger.info("Window closed. Cleaning up...")
+    stop_recording_on_exit(port)
 
 
 

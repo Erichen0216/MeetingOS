@@ -11,7 +11,7 @@
 import asyncio
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from backend.config import load_settings
 from backend.db.database import get_session
@@ -163,6 +163,36 @@ def on_local_audio_partial(track: str, audio, speaker_name: str, start_ago: floa
 
 
 # ── Pipeline 生命週期 ─────────────────
+
+def recover_unfinished_meetings() -> int:
+    """啟動時收尾上次沒有正常停止的會議（程式當機、被強制結束、關機）。
+
+    這些會議在資料庫裡永遠停在「錄音中 / 暫停」；改為完成，時長以最後一段逐字稿估計。
+    只在啟動時呼叫（此時本程式不可能正在錄音）。回傳收尾的會議數。
+    """
+    from sqlalchemy import func
+    session = get_session()
+    try:
+        stale = session.query(Meeting).filter(Meeting.status.in_(["recording", "paused"])).all()
+        for meeting in stale:
+            last_ts = (session.query(func.max(TranscriptSegment.timestamp))
+                       .filter(TranscriptSegment.meeting_id == meeting.id).scalar())
+            meeting.status = "completed"
+            if last_ts is not None:
+                meeting.duration_sec = round(float(last_ts), 1)
+            if meeting.started_at and not meeting.stopped_at:
+                meeting.stopped_at = meeting.started_at + timedelta(seconds=meeting.duration_sec or 0)
+        session.commit()
+        if stale:
+            logger.warning(f"Recovered {len(stale)} meeting(s) left in recording state by an unclean exit.")
+        return len(stale)
+    except Exception:
+        session.rollback()
+        logger.exception("Failed to recover unfinished meetings")
+        return 0
+    finally:
+        session.close()
+
 
 def init_pipeline():
     """App 啟動時建立 Audio Pipeline（尚未載入模型）"""
