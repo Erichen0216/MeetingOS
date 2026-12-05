@@ -2076,9 +2076,39 @@ async function sendChat() {
   area.appendChild(bubble);
   area.scrollTop = area.scrollHeight;
   input.value = '';
-  chatHistory.push({ role: 'user', content: q });
+  const userMsg = { role: 'user', content: q };
+  chatHistory.push(userMsg);
 
   const answerEl = bubble.querySelector('.chat-a');
+  let fullReply = '';
+  let sourcesHtml = '';
+  let ragBadge = '';
+  let finished = false;   // \u5df2\u5b8c\u6210\uff08\u6210\u529f\u3001\u5931\u6557\u6216\u6c92\u6709\u5167\u5bb9\uff09\uff1a\u4e4b\u5f8c\u7684\u4e8b\u4ef6\u4e00\u5f8b\u5ffd\u7565
+
+  // \u9019\u4e00\u554f\u6c92\u6709\u5f97\u5230\u56de\u7b54\uff1a\u5f9e\u5c0d\u8a71\u6b77\u53f2\u62ff\u6389\uff0c\u4e0b\u6b21\u63d0\u554f\u4e0d\u6703\u5e36\u8457\u6c92\u6709\u7b54\u6848\u7684\u554f\u984c
+  const dropQuestion = () => {
+    const i = chatHistory.indexOf(userMsg);
+    if (i >= 0) chatHistory.splice(i, 1);
+  };
+  const fail = (msg) => {
+    if (finished) return;
+    finished = true;
+    dropQuestion();
+    answerEl.textContent = '\u274c ' + msg;
+    answerEl.style.color = 'var(--danger)';
+  };
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    if (!fullReply.trim()) {
+      dropQuestion();
+      answerEl.textContent = '\u26a0\ufe0f AI \u6c92\u6709\u56de\u8986\u5167\u5bb9\uff0c\u8acb\u518d\u554f\u4e00\u6b21';   // \u26a0\ufe0f AI \u6c92\u6709\u56de\u8986\u5167\u5bb9\uff0c\u8acb\u518d\u554f\u4e00\u6b21
+      answerEl.style.color = 'var(--text-muted)';
+      return;
+    }
+    chatHistory.push({ role: 'assistant', content: fullReply });
+    answerEl.innerHTML = esc(fullReply).replace(/\n/g, '<br>') + '<div class="chat-sources">' + ragBadge + '</div>' + sourcesHtml;
+  };
 
   try {
     const res = await fetch('/api/chat', {
@@ -2089,17 +2119,13 @@ async function sendChat() {
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      answerEl.textContent = '\u274c ' + (err.detail || 'API \u5931\u6557');
-      answerEl.style.color = 'var(--danger)';
+      fail(typeof err.detail === 'string' ? err.detail : 'API \u5931\u6557');
       return;
     }
 
     // SSE Streaming
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let fullReply = '';
-    let sourcesHtml = '';
-    let ragBadge = '';
     let buffer = '';
     answerEl.innerHTML = '<span class="stream-cursor">\u258b</span>';
     answerEl.style = '';
@@ -2132,32 +2158,26 @@ async function sendChat() {
               : '<span class="source-tag">\u5168\u6587</span>';
           }
 
-          else if (evt.type === 'chunk') {
+          else if (evt.type === 'chunk' && !finished) {
             fullReply += evt.content;
             answerEl.innerHTML = esc(fullReply).replace(/\n/g, '<br>') + '<span class="stream-cursor">\u258b</span>';
             area.scrollTop = area.scrollHeight;
           }
 
           else if (evt.type === 'done') {
-            chatHistory.push({ role: 'assistant', content: fullReply });
-            answerEl.innerHTML = esc(fullReply).replace(/\n/g, '<br>') + '<div class="chat-sources">' + ragBadge + '</div>' + sourcesHtml;
+            finish();
           }
 
           else if (evt.type === 'error') {
-            answerEl.textContent = '\u274c ' + evt.message;
-            answerEl.style.color = 'var(--danger)';
+            fail(evt.message);
           }
         } catch (e) {}
       }
     }
-    // 確保 done 有送到
-    if (fullReply && !answerEl.querySelector('.chat-sources')) {
-      chatHistory.push({ role: 'assistant', content: fullReply });
-      answerEl.innerHTML = esc(fullReply).replace(/\n/g, '<br>') + '<div class="chat-sources">' + ragBadge + '</div>' + sourcesHtml;
-    }
+    // 連線結束但沒收到 done（例：伺服器中斷）：已收到的內容照常完成
+    finish();
   } catch (err) {
-    answerEl.textContent = '\u274c ' + err.message;
-    answerEl.style.color = 'var(--danger)';
+    fail(err.message);
   }
   area.scrollTop = area.scrollHeight;
 }
