@@ -2,7 +2,7 @@
 會議 API — CRUD
 """
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from typing import Optional
 
 router = APIRouter(prefix="/api/meetings", tags=["meetings"])
@@ -19,8 +19,8 @@ def init(db_session_factory, meeting_model):
 
 
 @router.get("")
-def list_meetings(limit: int = 20, offset: int = 0):
-    """列出所有會議"""
+def list_meetings(limit: int = Query(20, ge=1, le=1000), offset: int = Query(0, ge=0, le=1_000_000)):
+    """列出所有會議（新到舊）。limit / offset 限定範圍：原本超大數值會讓 SQLite 溢位而回 500"""
     from backend.db.models import Meeting
     from backend.db.database import get_session
     session = get_session()

@@ -134,3 +134,20 @@ def test_start_failure_midway_rolls_back(db, monkeypatch):
     assert recording.current_meeting_id is None
     db.expire_all()
     assert db.query(Meeting).count() == 0
+
+
+# ── 會議列表 ──────────────────────
+
+def test_meeting_list_limits(db):
+    """歷史列表原本只取最近 20 場；limit 超大時 SQLite 溢位回 500"""
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    t0 = datetime(2026, 12, 1, 9, 0, 0)
+    for i in range(25):
+        _meeting(db, f"m{i:02d}", "completed", started=t0 + timedelta(hours=i))
+    with TestClient(app) as c:
+        assert len(c.get("/api/meetings").json()["meetings"]) == 20          # 預設不變
+        d = c.get("/api/meetings?limit=1000").json()
+        assert len(d["meetings"]) == 25 and d["total"] == 25
+        for q in ["limit=10000000000000000000", "limit=0", "limit=-1", "offset=-1"]:
+            assert c.get(f"/api/meetings?{q}").status_code == 422, q
