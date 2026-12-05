@@ -155,9 +155,11 @@ def _write_env(env: dict):
 
 
 def _mask_key(key: str) -> str:
-    """遮蔽 API key，只顯示前 4 + 後 4 碼"""
-    if not key or len(key) < 12:
+    """遮蔽 API key，只顯示前 4 + 後 4 碼；少於 12 字整個遮蔽（原本直接回傳原文）"""
+    if not key:
         return key
+    if len(key) < 12:
+        return "****"
     return key[:4] + "****" + key[-4:]
 
 

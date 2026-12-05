@@ -3125,7 +3125,8 @@ async function deleteFile(type, name) {
     <input type="text" id="sLlmBaseUrl" placeholder="輸入 API Base URL..." style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box;margin-bottom:10px">
 
     <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">API Key</label>
-    <input type="password" id="sLlmApiKey" placeholder="輸入 API Key..." style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box;margin-bottom:10px">
+    <input type="password" id="sLlmApiKey" placeholder="輸入 API Key..." style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box;margin-bottom:4px">
+    <div style="font-size:10px;color:var(--text-muted);margin-bottom:10px">已設定時顯示遮蔽的金鑰；清空這一欄後儲存即移除金鑰</div>
 
     <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">模型名稱</label>
     <input type="text" id="sLlmModel" list="or-models" placeholder="輸入或選擇模型..." style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
@@ -3226,7 +3227,8 @@ function onProviderChange() {
   document.getElementById('sModelHint').textContent = MODEL_HINTS[p] || '';
   // 自動填入預設模型
   const modelInput = document.getElementById('sLlmModel');
-  if (!modelInput.value || Object.values(DEFAULT_MODELS).includes(modelInput.value)) {
+  // 後端預設的 gpt-4o-mini 也算未修改：原本切到 OpenRouter 時保留它，OpenRouter 不接受（需 openai/gpt-4o-mini）
+  if (!modelInput.value || [...Object.values(DEFAULT_MODELS), 'gpt-4o-mini'].includes(modelInput.value)) {
     modelInput.value = DEFAULT_MODELS[p] || '';
   }
 
@@ -3273,6 +3275,7 @@ async function loadModalSettings() {
     const d = await r.json();
     document.getElementById('sLlmProvider').value = d.llm_provider || 'extractive';
     document.getElementById('sLlmApiKey').value = d.llm_api_key || '';
+    settingsKeySet = !!d.llm_api_key_set;
     document.getElementById('sLlmBaseUrl').value = d.llm_base_url || '';
     document.getElementById('sLlmModel').value = d.llm_model || '';
     loadSettingsAsrPicker();
@@ -3353,6 +3356,8 @@ function settingsErrorText(d, status) {
   return (d && typeof d.detail === 'string') ? d.detail : ('伺服器錯誤 ' + status);
 }
 
+let settingsKeySet = false;   // 開啟設定時是否已存有金鑰
+
 async function saveModalSettings() {
   // 數值欄位清空時 parseFloat 為 NaN，送出會變成 null 而被略過（看似存檔成功、其實沒改）
   for (const [id, key] of [['sSilenceSec', 'silence_threshold_sec'], ['sMaxChunkSec', 'max_chunk_duration_sec']]) {
@@ -3377,8 +3382,15 @@ async function saveModalSettings() {
     mic_device_index: parseInt(document.getElementById('sMicDev').value),
     loopback_device_index: parseInt(document.getElementById('sLoopbackDev').value),
   };
-  const key = document.getElementById('sLlmApiKey').value;
+  if (body.llm_provider === 'openai_compatible' && !/^https?:\/\/\S+/i.test(body.llm_base_url.trim())) {
+    // 沒填網址時後端會拒絕呼叫（否則金鑰會被送到 OpenAI 官方）
+    toast('❌ 「OpenAI 相容」需要填寫 Base URL（http:// 或 https:// 開頭）', 'error');
+    return;
+  }
+  const key = document.getElementById('sLlmApiKey').value.trim();
   if (key && !key.includes('****')) body.llm_api_key = key;
+  // 已有金鑰而欄位被清空：移除金鑰（原本空白一律略過，介面上無法移除已存的金鑰）
+  else if (!key && settingsKeySet) body.llm_api_key = '';
 
   try {
     const r = await fetch('/api/settings', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });

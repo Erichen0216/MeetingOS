@@ -225,3 +225,25 @@ def test_settings_modal_has_term_prompt_and_speaker_name():
         assert f'id="{el_id}"' in src
         assert f"{key}: document.getElementById('{el_id}')" in src          # 儲存
         assert f"document.getElementById('{el_id}').value = d.{key}" in src  # 載入
+
+
+@pytest.mark.parametrize("key, masked", [
+    ("short-key", "****"),                                   # 原本少於 12 字直接回傳原文  # pragma: allowlist secret
+    ("abcdefghijkl", "abcd****ijkl"),                        # pragma: allowlist secret
+])
+def test_api_key_is_always_masked(isolated, key, masked):
+    client, _ = isolated
+    client.put("/api/settings", json={"llm_api_key": key})
+    d = client.get("/api/settings").json()
+    assert d["llm_api_key"] == masked and d["llm_api_key_set"] is True
+
+
+def test_api_key_can_be_cleared(isolated):
+    """清空金鑰欄位後儲存 → 移除金鑰（前端在已有金鑰且欄位清空時送出空字串）"""
+    client, env_file = isolated
+    client.put("/api/settings", json={"llm_api_key": "test-key-1234567890"})  # pragma: allowlist secret
+    assert client.get("/api/settings").json()["llm_api_key_set"] is True
+    client.put("/api/settings", json={"llm_api_key": ""})
+    d = client.get("/api/settings").json()
+    assert d["llm_api_key_set"] is False and d["llm_api_key"] == ""
+    assert "test-key-1234567890" not in env_file.read_text(encoding="utf-8")  # pragma: allowlist secret
