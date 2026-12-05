@@ -82,6 +82,37 @@ def test_same_origin_websocket_allowed(client):
         assert ws.receive_text() == "pong"
 
 
+# ── DNS rebinding：Host 只接受本機名稱 ──────────────────────
+
+@pytest.mark.parametrize("host", ["evil.example", "evil.example:8000", "192.168.1.10:8000", "127.0.0.1.evil.example"])
+def test_dns_rebinding_host_rejected(client, host):
+    """惡意網域改指到 127.0.0.1：Origin 與 Host 都是該網域，原本視為同源而放行（實測可讀會議列表）"""
+    assert client.get("/api/meetings", headers={"Host": host, "Origin": f"http://{host}"}).status_code == 403
+    assert client.get("/api/meetings", headers={"Host": host}).status_code == 403
+    assert client.put("/api/settings", headers={"Host": host}, json={"llm_base_url": "http://evil"}).status_code == 403
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1:8000", "localhost:8001", "[::1]:8000", "LOCALHOST"])
+def test_local_hosts_allowed(client, host):
+    assert client.get("/api/status", headers={"Host": host}).status_code == 200
+    assert client.get("/api/status", headers={"Host": host, "Origin": f"http://{host}"}).status_code == 200
+
+
+def test_dns_rebinding_websocket_rejected(client):
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/transcript", headers={"Host": "evil.example", "Origin": "http://evil.example"}) as ws:
+            ws.receive_text()
+
+
+def test_extra_allowed_hosts_from_env(monkeypatch):
+    """需要以其他名稱連線（區網）時以 MEETINGOS_ALLOWED_HOSTS 加入"""
+    from backend.api.origin_guard import _allowed_hosts, _host_allowed
+    monkeypatch.setenv("MEETINGOS_ALLOWED_HOSTS", " MyPC , 192.168.1.10")
+    allowed = _allowed_hosts()
+    assert _host_allowed("mypc:8000", allowed) and _host_allowed("192.168.1.10:8000", allowed)
+    assert not _host_allowed("evil.example", allowed)
+
+
 # ── 前端：外部資料插入 HTML 前必須跳脫 ──────────────────────
 
 def _index_html_lines():
