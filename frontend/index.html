@@ -1935,7 +1935,13 @@ function stopRecord() {
     let stoppedId = null;
     try {
       const r = await fetch('/api/local-recording/stop', { method: 'POST' });
-      stoppedId = (await r.json().catch(() => ({}))).meeting_id || null;
+      const d = await r.json().catch(() => ({}));
+      if (d.empty) {
+        // 這次沒有錄到任何語音：後端不保留空會議，也沒有東西可匯出
+        toast('ℹ️ 這次沒有錄到任何語音，未建立會議記錄');
+        return;
+      }
+      stoppedId = d.meeting_id || null;
     } catch (e) {
       // 停止失敗也照樣嘗試匯出已有的內容
     }

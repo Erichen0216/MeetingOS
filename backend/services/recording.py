@@ -423,10 +423,19 @@ async def _stop_local_recording() -> dict:
         await audio_pipeline.stop(drain=True)  # 先轉錄完最後一段語音再停止
 
     # 更新會議狀態
+    empty = False
     if current_meeting_id:
         session = get_session()
         try:
             meeting = session.get(Meeting, current_meeting_id)
+            segments = (session.query(TranscriptSegment)
+                        .filter(TranscriptSegment.meeting_id == current_meeting_id).count())
+            if meeting and segments == 0:
+                # 沒有任何逐字稿（開始後立刻停止、全程沒人說話）：不留下空會議
+                session.delete(meeting)
+                session.commit()
+                empty = True
+                meeting = None
             if meeting:
                 meeting.status = "completed"
                 meeting.stopped_at = datetime.utcnow()
@@ -445,5 +454,8 @@ async def _stop_local_recording() -> dict:
     meeting_id = current_meeting_id
     current_meeting_id = None
 
+    if empty:
+        logger.info(f"Local recording stopped with no transcript; empty meeting {meeting_id} removed.")
+        return {"ok": True, "meeting_id": None, "empty": True}
     logger.info(f"Local recording stopped. Meeting: {meeting_id}")
     return {"ok": True, "meeting_id": meeting_id}

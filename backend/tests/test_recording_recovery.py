@@ -141,17 +141,27 @@ def test_start_failure_midway_rolls_back(db, monkeypatch):
         return {"mic": "FAKE-MIC", "loopback": None}
     monkeypatch.setattr(la.LocalAudioCapture, "start", working_start)
 
-    async def run_again():
+    async def run_again(with_segment):
         r1 = await recording.start_local_recording({})
         s1 = recording.recording_state()
+        if with_segment:
+            db.add(TranscriptSegment(meeting_id=r1["meeting_id"], speaker_id="mic", speaker_name="我",
+                                     text="有內容", timestamp=1.0))
+            db.commit()
         r2 = await recording.stop_local_recording()
         return r1, s1, r2, recording.recording_state()
 
-    r1, s1, r2, s2 = asyncio.run(run_again())
+    r1, s1, r2, s2 = asyncio.run(run_again(with_segment=True))
     assert r1["ok"] is True and s1 == "recording"
     assert r2["ok"] is True and r2["meeting_id"] == r1["meeting_id"] and s2 == "idle"
     db.expire_all()
     assert db.get(Meeting, r1["meeting_id"]).status == "completed"
+
+    # 開始後沒有任何逐字稿就停止：不留下空會議（原本歷史列表會多出 0 段的會議）
+    r1, _, r2, s2 = asyncio.run(run_again(with_segment=False))
+    assert r2 == {"ok": True, "meeting_id": None, "empty": True} and s2 == "idle"
+    db.expire_all()
+    assert db.get(Meeting, r1["meeting_id"]) is None
 
 
 # ── 會議列表 ──────────────────────
