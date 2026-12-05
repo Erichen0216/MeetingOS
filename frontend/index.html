@@ -2045,7 +2045,8 @@ async function toggleMeetingHistory() {
   document.body.appendChild(panel);
 
   try {
-    const r = await fetch('/api/meetings');
+    // 原本只取預設的最近 20 場，更早的會議在列表中看不到
+    const r = await fetch('/api/meetings?limit=1000');
     const d = await r.json();
     const list = document.getElementById('historyList');
 
@@ -2062,7 +2063,9 @@ async function toggleMeetingHistory() {
         '<div style="font-size:13px;color:var(--text-primary);font-weight:500">' + esc(title) + '</div>' +
         '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">' + date + ' · ' + segs + ' 段逐字稿</div>' +
         '</div>';
-    }).join('');
+    }).join('') + (d.total > d.meetings.length
+      ? '<div style="text-align:center;font-size:11px;padding:6px">只顯示最近 ' + d.meetings.length + ' 場（共 ' + Number(d.total) + ' 場）</div>'
+      : '');
   } catch (e) {
     document.getElementById('historyList').innerHTML = '<div style="color:var(--danger)">載入失敗：' + esc(e.message) + '</div>';
   }
