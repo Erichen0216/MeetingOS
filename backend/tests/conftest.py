@@ -24,7 +24,10 @@ _config.BACKEND_ROOT = _TMP
 
 
 def pytest_sessionfinish(session, exitstatus):
-    from backend.db import database
-    if database._engine is not None:
+    # 只在測試真的用到資料庫時才關閉連線：CI 的「Log output validation」只裝 pytest，
+    # 在這裡 import 資料庫模組會因為沒有 sqlalchemy 而失敗
+    import sys
+    database = sys.modules.get("backend.db.database")
+    if database is not None and database._engine is not None:
         database._engine.dispose()
     shutil.rmtree(_TMP, ignore_errors=True)
