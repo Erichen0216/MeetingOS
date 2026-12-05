@@ -1423,8 +1423,8 @@ function addSubtitleLine(segment) {
   line.dataset.id = segment.id;
   line.innerHTML = `
     <span class="sub-time">${formatTimestamp(segment.timestamp)}</span>
-    <span class="sub-speaker s${colorIdx}">${segment.speaker_name}</span>
-    <span class="sub-text">${segment.text}</span>
+    <span class="sub-speaker s${colorIdx}">${esc(segment.speaker_name)}</span>
+    <span class="sub-text">${esc(segment.text)}</span>
   `;
   scroll.insertBefore(line, scroll.querySelector('.partial'));   // 暫定文字固定在最下方
 
@@ -1452,8 +1452,8 @@ function addTranscriptSegment(segment) {
   seg.dataset.id = segment.id;
   seg.innerHTML = `
     <span class="seg-time">${timeStr}</span>
-    <span class="seg-speaker">${segment.speaker_name}</span>
-    <span class="seg-text">${segment.text}</span>
+    <span class="seg-speaker">${esc(segment.speaker_name)}</span>
+    <span class="seg-text">${esc(segment.text)}</span>
   `;
   area.insertBefore(seg, area.querySelector('.partial'));        // 暫定文字固定在最下方
   area.scrollTop = area.scrollHeight;
@@ -1731,20 +1731,20 @@ function renderSources(channelName) {
     const icon = s.type === 'webcam' ? '👤' : s.type === 'window' ? '🪟' : '🖥';
     const label = s.name;
     const res = (s.type !== 'webcam' && s.width) ? ' (' + s.width + '×' + s.height + ')' : '';
-    const extra = s.is_primary ? ' ⭐' : (s.process ? ' <span style="color:var(--text-muted);font-size:10px">' + s.process + '</span>' : '');
+    const extra = s.is_primary ? ' ⭐' : (s.process ? ' <span style="color:var(--text-muted);font-size:10px">' + esc(s.process) + '</span>' : '');
     return '<div class="source-row' + (checked ? ' active' : '') + '">' +
       '<input type="checkbox" class="source-checkbox"' + (checked ? ' checked' : '') +
-      ' onchange="onSourceToggle(this, \'' + s.id + '\')" data-source-id="' + s.id + '">' +
+      ' onchange="onSourceToggle(this, this.dataset.sourceId)" data-source-id="' + esc(s.id) + '">' +
       '<span class="source-icon">' + icon + '</span>' +
-      '<span class="source-name">' + label + res + extra + '</span>' +
+      '<span class="source-name">' + esc(label) + esc(res) + extra + '</span>' +
       '<div class="source-actions">' +
       '<button class="src-btn">縮圖</button>' +
-      '<button class="src-btn" onclick="showRegionToast(\'' + s.name.replace(/'/g, "\\'") + '\')">框選</button>' +
+      '<button class="src-btn" data-name="' + esc(s.name) + '" onclick="showRegionToast(this.dataset.name)">框選</button>' +
       '</div></div>';
   }).join('');
 
   if (channelName) {
-    list.insertAdjacentHTML('beforeend', '<div style="text-align:center;font-size:10px;color:var(--text-muted);padding:4px">📡 ' + channelName + '</div>');
+    list.insertAdjacentHTML('beforeend', '<div style="text-align:center;font-size:10px;color:var(--text-muted);padding:4px">📡 ' + esc(channelName) + '</div>');
   }
 
   // 渲染錄製範圍（只勾選的來源）
@@ -1752,11 +1752,11 @@ function renderSources(channelName) {
   if (checked.length > 0) {
     regionList.innerHTML = checked.map(s =>
       '<div class="region-row">' +
-      '<span class="region-name">' + s.name + '</span>' +
+      '<span class="region-name">' + esc(s.name) + '</span>' +
       '<select class="region-select">' +
       '<option value="full">全畫面</option><option value="left_half">左半</option><option value="right_half">右半</option><option value="center_75">中央 75%</option>' +
       '</select>' +
-      '<button class="region-custom-btn" onclick="toast(\'🖱 拖曳框選模式已開啟（' + s.name + '）\')">自訂</button>' +
+      '<button class="region-custom-btn" data-name="' + esc(s.name) + '" onclick="toast(\'🖱 拖曳框選模式已開啟（\' + this.dataset.name + \'）\')">自訂</button>' +
       '</div>'
     ).join('');
   } else {
@@ -1930,7 +1930,7 @@ async function autoExportMeeting(meetingId) {
       const summaryEl = document.querySelector('.summary-area');
       if (summaryEl && d.summary) {
         summaryEl.innerHTML = '<div class="summary-title">📋 會議摘要（自動生成）</div>' +
-          d.summary.split('\n').map(l => '<div class="summary-item">' + l + '</div>').join('');
+          d.summary.split('\n').map(l => '<div class="summary-item">' + esc(l) + '</div>').join('');
       }
 
       // 顯示下載連結
@@ -1940,8 +1940,8 @@ async function autoExportMeeting(meetingId) {
       dlBubble.innerHTML = '<div class="chat-a" style="background:var(--bg-500)">' +
         '<strong>📦 會議匯出完成</strong><br>' +
         '<div style="margin-top:8px;display:flex;gap:8px">' +
-        '<a href="/api/meetings/' + meetingId + '/download/' + d.txt_name + '" target="_blank" style="color:var(--accent);text-decoration:none;padding:4px 10px;border:1px solid var(--accent);border-radius:6px;font-size:11px">📝 下載逐字稿</a>' +
-        '<a href="/api/meetings/' + meetingId + '/download/' + d.json_name + '" target="_blank" style="color:var(--accent2);text-decoration:none;padding:4px 10px;border:1px solid var(--accent2);border-radius:6px;font-size:11px">📊 下載 JSON</a>' +
+        '<a href="/api/meetings/' + encodeURIComponent(meetingId) + '/download/' + encodeURIComponent(d.txt_name) + '" target="_blank" style="color:var(--accent);text-decoration:none;padding:4px 10px;border:1px solid var(--accent);border-radius:6px;font-size:11px">📝 下載逐字稿</a>' +
+        '<a href="/api/meetings/' + encodeURIComponent(meetingId) + '/download/' + encodeURIComponent(d.json_name) + '" target="_blank" style="color:var(--accent2);text-decoration:none;padding:4px 10px;border:1px solid var(--accent2);border-radius:6px;font-size:11px">📊 下載 JSON</a>' +
         '</div></div>';
       area.appendChild(dlBubble);
       area.scrollTop = area.scrollHeight;
@@ -1972,15 +1972,15 @@ async function loadMeetingHistory(meetingId) {
     // 載入轉錄到左側面板
     const area = document.getElementById('transcriptArea');
     area.innerHTML = '<div style="text-align:center;color:var(--accent);font-size:11px;padding:8px;border-bottom:1px solid var(--border)">📂 回放：' +
-      (meeting.title || meeting.channel_name || '未命名會議') + '</div>';
+      esc(meeting.title || meeting.channel_name || '未命名會議') + '</div>';
 
     td.segments.forEach(seg => {
       const time = seg.time_display || new Date(seg.timestamp * 1000).toISOString().substr(11, 8);
       const div = document.createElement('div');
       div.className = 'seg';
-      div.innerHTML = '<span class="seg-time">' + time + '</span>' +
-        '<span class="seg-speaker">' + seg.speaker_name + '</span>' +
-        '<span class="seg-text">' + seg.text + '</span>';
+      div.innerHTML = '<span class="seg-time">' + esc(time) + '</span>' +
+        '<span class="seg-speaker">' + esc(seg.speaker_name) + '</span>' +
+        '<span class="seg-text">' + esc(seg.text) + '</span>';
       area.appendChild(div);
     });
 
@@ -2038,13 +2038,13 @@ async function toggleMeetingHistory() {
       const title = m.title || m.channel_name || '未命名會議';
       const date = m.started_at ? new Date(m.started_at).toLocaleString('zh-TW') : '未知時間';
       const segs = m.segment_count || 0;
-      return '<div onclick="loadMeetingHistory(\'' + m.id + '\');document.getElementById(\'historyPanel\').remove()" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-bottom:6px;cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor=\'var(--accent)\';this.style.background=\'var(--bg-600)\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.background=\'\'">' +
-        '<div style="font-size:13px;color:var(--text-primary);font-weight:500">' + title + '</div>' +
+      return '<div data-id="' + esc(m.id) + '" onclick="loadMeetingHistory(this.dataset.id);document.getElementById(\'historyPanel\').remove()" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-bottom:6px;cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor=\'var(--accent)\';this.style.background=\'var(--bg-600)\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.background=\'\'">' +
+        '<div style="font-size:13px;color:var(--text-primary);font-weight:500">' + esc(title) + '</div>' +
         '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">' + date + ' · ' + segs + ' 段逐字稿</div>' +
         '</div>';
     }).join('');
   } catch (e) {
-    document.getElementById('historyList').innerHTML = '<div style="color:var(--danger)">載入失敗：' + e.message + '</div>';
+    document.getElementById('historyList').innerHTML = '<div style="color:var(--danger)">載入失敗：' + esc(e.message) + '</div>';
   }
 }
 
@@ -2072,7 +2072,7 @@ async function sendChat() {
   const area = document.getElementById('chatArea');
   const bubble = document.createElement('div');
   bubble.className = 'chat-bubble';
-  bubble.innerHTML = '<div class="chat-q">Q\uff1a' + q + '</div><div class="chat-a" style="color:var(--text-muted);font-style:italic">\u231b Hybrid RAG \u641c\u5c0b\u4e2d...</div>';
+  bubble.innerHTML = '<div class="chat-q">Q\uff1a' + esc(q) + '</div><div class="chat-a" style="color:var(--text-muted);font-style:italic">\u231b Hybrid RAG \u641c\u5c0b\u4e2d...</div>';
   area.appendChild(bubble);
   area.scrollTop = area.scrollHeight;
   input.value = '';
@@ -2124,7 +2124,7 @@ async function sendChat() {
             if (evt.sources && evt.sources.length > 0) {
               sourcesHtml = '<div class="chat-sources">' + evt.sources.map(s => {
                 const methodBadge = s.method && s.method.includes('+') ? ' \ud83d\udd00' : '';
-                return '<span class="source-tag">' + s.speaker + ' @ ' + s.time + ' (' + (s.score*100).toFixed(0) + '%)' + methodBadge + '</span>';
+                return '<span class="source-tag">' + esc(s.speaker) + ' @ ' + esc(s.time) + ' (' + (Number(s.score)*100).toFixed(0) + '%)' + methodBadge + '</span>';
               }).join('') + '</div>';
             }
             ragBadge = evt.rag_used
@@ -2134,13 +2134,13 @@ async function sendChat() {
 
           else if (evt.type === 'chunk') {
             fullReply += evt.content;
-            answerEl.innerHTML = fullReply.replace(/\n/g, '<br>') + '<span class="stream-cursor">\u258b</span>';
+            answerEl.innerHTML = esc(fullReply).replace(/\n/g, '<br>') + '<span class="stream-cursor">\u258b</span>';
             area.scrollTop = area.scrollHeight;
           }
 
           else if (evt.type === 'done') {
             chatHistory.push({ role: 'assistant', content: fullReply });
-            answerEl.innerHTML = fullReply.replace(/\n/g, '<br>') + '<div class="chat-sources">' + ragBadge + '</div>' + sourcesHtml;
+            answerEl.innerHTML = esc(fullReply).replace(/\n/g, '<br>') + '<div class="chat-sources">' + ragBadge + '</div>' + sourcesHtml;
           }
 
           else if (evt.type === 'error') {
@@ -2153,7 +2153,7 @@ async function sendChat() {
     // 確保 done 有送到
     if (fullReply && !answerEl.querySelector('.chat-sources')) {
       chatHistory.push({ role: 'assistant', content: fullReply });
-      answerEl.innerHTML = fullReply.replace(/\n/g, '<br>') + '<div class="chat-sources">' + ragBadge + '</div>' + sourcesHtml;
+      answerEl.innerHTML = esc(fullReply).replace(/\n/g, '<br>') + '<div class="chat-sources">' + ragBadge + '</div>' + sourcesHtml;
     }
   } catch (err) {
     answerEl.textContent = '\u274c ' + err.message;
@@ -2222,6 +2222,12 @@ function showRegionToast(name) {
 }
 
 // ── Toast ───────────────────────────────────────
+// 插入 innerHTML 的外部資料（逐字稿、說話者、AI 回覆、檔名、視窗標題…）一律先跳脫，
+// 否則內容中的 <img onerror=…> 會被當成程式執行（可藉此改掉 AI 服務網址、竊取金鑰）
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 function toast(msg, type = '') {
   const area = document.getElementById('toastArea');
   const el = document.createElement('div');
@@ -2630,9 +2636,9 @@ function createPreviewWindow(sourceId, sourceName, sourceType, stream) {
     <div class="preview-titlebar">
       <span class="preview-title">
         <span class="preview-rec-dot"></span>
-        ${icon} ${sourceName}
+        ${icon} ${esc(sourceName)}
       </span>
-      <button class="preview-close" onclick="stopVideoRecording('${sourceType}','${sourceName}')" title="停止錄製">✕</button>
+      <button class="preview-close" data-type="${esc(sourceType)}" data-name="${esc(sourceName)}" onclick="stopVideoRecording(this.dataset.type, this.dataset.name)" title="停止錄製">✕</button>
     </div>
     <video class="preview-video" autoplay muted playsinline></video>
   `;
@@ -2778,8 +2784,8 @@ function promptFilename(defaultName, fileType, blob) {
     <div class="modal-box">
       <div class="modal-title">${icon} 儲存${fileType === 'video' ? '錄影' : '錄音'}檔案</div>
       <input class="modal-input" id="filenameInput" type="text"
-             value="${defaultName}" placeholder="輸入檔案名稱...">
-      <div class="modal-hint">留空則使用時間戳作為檔名（${defaultName}${ext}）</div>
+             value="${esc(defaultName)}" placeholder="輸入檔案名稱...">
+      <div class="modal-hint">留空則使用時間戳作為檔名（${esc(defaultName)}${ext}）</div>
       <div class="modal-actions">
         <button class="modal-btn secondary" id="modalSkip">跳過儲存</button>
         <button class="modal-btn primary" id="modalSave">💾 儲存</button>
@@ -2877,7 +2883,7 @@ async function loadFiles() {
     cachedFiles = await res.json();
     renderFiles();
   } catch (err) {
-    list.innerHTML = `<div class="fb-empty">❌ 載入失敗：${err.message}</div>`;
+    list.innerHTML = `<div class="fb-empty">❌ 載入失敗：${esc(err.message)}</div>`;
   }
 }
 
@@ -2902,21 +2908,21 @@ function renderFiles() {
     const dateStr = `${date.getFullYear()}/${String(date.getMonth()+1).padStart(2,'0')}/${String(date.getDate()).padStart(2,'0')} ${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`;
 
     const playBtn = (f.type === 'video' || f.type === 'audio')
-      ? `<button class="fb-action-btn" onclick="playInline(this, '${f.url}', '${f.type}')">▶</button>`
-      : `<button class="fb-action-btn" onclick="viewTranscript('${f.url}')">👁</button>`;
+      ? `<button class="fb-action-btn" data-url="${esc(f.url)}" data-type="${esc(f.type)}" onclick="playInline(this, this.dataset.url, this.dataset.type)">▶</button>`
+      : `<button class="fb-action-btn" data-url="${esc(f.url)}" onclick="viewTranscript(this.dataset.url)">👁</button>`;
 
     return `
       <div class="fb-item-wrap">
         <div class="fb-item">
           <span class="fb-icon">${icon}</span>
           <div class="fb-info">
-            <div class="fb-name">${f.name}</div>
-            <div class="fb-meta">${dateStr} · ${f.size_display}</div>
+            <div class="fb-name">${esc(f.name)}</div>
+            <div class="fb-meta">${dateStr} · ${esc(f.size_display)}</div>
           </div>
           <div class="fb-actions">
             ${playBtn}
-            <button class="fb-action-btn" onclick="downloadFile('${f.url}', '${f.name}')">⬇</button>
-            <button class="fb-action-btn delete" onclick="deleteFile('${f.type}', '${f.name}')">🗑</button>
+            <button class="fb-action-btn" data-url="${esc(f.url)}" data-name="${esc(f.name)}" onclick="downloadFile(this.dataset.url, this.dataset.name)">⬇</button>
+            <button class="fb-action-btn delete" data-type="${esc(f.type)}" data-name="${esc(f.name)}" onclick="deleteFile(this.dataset.type, this.dataset.name)">🗑</button>
           </div>
         </div>
         <div class="fb-player-slot"></div>
@@ -2938,13 +2944,15 @@ function playInline(btn, url, type) {
     return;
   }
 
-  if (type === 'video') {
-    slot.innerHTML = `<video src="${url}" controls autoplay
-      style="width:100%;border-radius:0 0 8px 8px;background:#000;max-height:240px;"></video>`;
-  } else {
-    slot.innerHTML = `<audio src="${url}" controls autoplay
-      style="width:100%;padding:8px 12px;"></audio>`;
-  }
+  // 用 DOM 設定 src，不把網址拼進 HTML
+  const media = document.createElement(type === 'video' ? 'video' : 'audio');
+  media.controls = true;
+  media.autoplay = true;
+  media.style.cssText = type === 'video'
+    ? 'width:100%;border-radius:0 0 8px 8px;background:#000;max-height:240px;'
+    : 'width:100%;padding:8px 12px;';
+  media.src = url;
+  slot.appendChild(media);
   btn.textContent = '⏹';
 }
 
@@ -3146,7 +3154,7 @@ async function loadSettings() {
     }
 
   } catch (err) {
-    form.innerHTML = `<div class="fb-empty">❌ 載入失敗：${err.message}</div>`;
+    form.innerHTML = `<div class="fb-empty">❌ 載入失敗：${esc(err.message)}</div>`;
   }
 }
 

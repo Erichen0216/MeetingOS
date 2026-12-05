@@ -80,3 +80,34 @@ def test_same_origin_websocket_allowed(client):
     with client.websocket_connect("/ws/transcript", headers={"Origin": "http://testserver"}) as ws:
         ws.send_text("ping")
         assert ws.receive_text() == "pong"
+
+
+# ── 前端：外部資料插入 HTML 前必須跳脫 ──────────────────────
+
+def _index_html_lines():
+    from pathlib import Path
+    return (Path(__file__).resolve().parents[2] / "frontend" / "index.html").read_text(encoding="utf-8").splitlines()
+
+
+def test_frontend_escapes_external_data_in_html():
+    """逐字稿、說話者、AI 回覆、檔名、會議標題、視窗標題等插入 HTML 時要經過 esc()：
+    原本直接拼進 innerHTML，內容中的 <img onerror=…> 會被執行，可藉此改掉 AI 服務網址、竊取金鑰"""
+    import re
+    fields = (r"(?:text|speaker_name|speaker|name|title|message|process|summary|url|channel_name"
+              r"|detail|content|time|size_display|id|type)")
+    tpl = re.compile(r"\$\{\s*(?!esc\()(?:[A-Za-z_]\w*\.)+" + fields + r"\b[^}]*\}")
+    cat = re.compile(r"\+\s*\(?\s*(?!esc\()(?!this\.dataset\.)(?:[A-Za-z_]\w*\.)+" + fields + r"\b(?!\s*\()")
+    bad = []
+    for i, line in enumerate(_index_html_lines(), 1):
+        if "<" not in line or "textContent" in line or line.strip().startswith("//"):
+            continue
+        bad += [f"{i}: {m.group(0)}" for rx in (tpl, cat) for m in rx.finditer(line)]
+    assert not bad, "未跳脫就插入 HTML：\n" + "\n".join(bad)
+
+
+def test_frontend_chat_question_and_reply_are_escaped():
+    src = "\n".join(_index_html_lines())
+    assert "function esc(" in src
+    assert "fullReply.replace(" not in src.replace("esc(fullReply).replace(", "")   # AI 回答
+    assert r"""'<div class="chat-q">Q\uff1a' + esc(q) +""" in src                    # 使用者的問題
+    assert "'<div class=\"summary-item\">' + esc(l) +" in src                       # 匯出摘要
