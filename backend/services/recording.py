@@ -299,15 +299,24 @@ async def _start_local_recording(body: dict = None) -> dict:
     if lb_idx is None or lb_idx == -1:
         lb_idx = fresh_settings.loopback_device_index
 
-    opened = local_audio.start(
-        mic_index=mic_idx if mic_idx != -1 else None,
-        loopback_index=lb_idx if lb_idx != -1 else None,
-        my_name=body.get("my_name") or fresh_settings.my_speaker_name,
-    )
+    try:
+        opened = local_audio.start(
+            mic_index=mic_idx if mic_idx != -1 else None,
+            loopback_index=lb_idx if lb_idx != -1 else None,
+            my_name=body.get("my_name") or fresh_settings.my_speaker_name,
+        )
+    except Exception:
+        # 開始到一半出錯（音訊驅動、設定值異常）：原本回 500，但收音模組已標記為執行中，
+        # 狀態顯示「錄音中」卻沒有在收音，也無法再開始。改走下方的回滾
+        logger.exception("Local audio capture failed to start")
+        opened = {"mic": None, "loopback": None}
 
     # 兩軌都沒開成功 → 不要假裝在錄音：回滾並回報錯誤
     if not opened["mic"] and not opened["loopback"]:
-        local_audio.stop()
+        try:
+            local_audio.stop()
+        except Exception:
+            logger.exception("Failed to clean up audio capture")
         local_audio = None
         await audio_pipeline.stop(drain=False)  # 開始失敗：沒有要處理的片段
         session = get_session()
