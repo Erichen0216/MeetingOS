@@ -205,3 +205,23 @@ def test_nan_literal_returns_422_not_500(isolated):
     assert r.status_code == 422
     assert "input" not in r.json()["detail"][0]          # 不回傳輸入值
     assert env_file.read_text(encoding="utf-8") == before
+
+
+def test_blank_speaker_name_falls_back(isolated):
+    """你的名稱清空：逐字稿發言者欄位不能是空的，改用「我」"""
+    client, _ = isolated
+    client.put("/api/settings", json={"my_speaker_name": "   "})
+    assert client.get("/api/settings").json()["my_speaker_name"] == "我"
+    client.put("/api/settings", json={"my_speaker_name": "Eric"})
+    assert client.get("/api/settings").json()["my_speaker_name"] == "Eric"
+
+
+def test_settings_modal_has_term_prompt_and_speaker_name():
+    """「專有名詞提示」「你的名稱」原本只在被同名函式覆蓋的舊面板裡，實際的設定頁沒有"""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[2] / "frontend" / "index.html").read_text(encoding="utf-8")
+    assert src.count("function toggleSettings(") == 1          # 舊面板已移除，不再有同名函式互相覆蓋
+    for el_id, key in [("sInitialPrompt", "whisper_initial_prompt"), ("sMySpeakerName", "my_speaker_name")]:
+        assert f'id="{el_id}"' in src
+        assert f"{key}: document.getElementById('{el_id}')" in src          # 儲存
+        assert f"document.getElementById('{el_id}').value = d.{key}" in src  # 載入
