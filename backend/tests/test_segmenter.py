@@ -382,3 +382,30 @@ def test_no_partials_without_callback(monkeypatch):
     cap, sent = _echo_capture(monkeypatch, clock)
     _talk(cap, clock, 3.0, mic=True)                      # 未設定 on_partial：不出錯
     assert sent == []
+
+
+@pytest.mark.parametrize("max_chunk_sec", [0.0, -5.0, 0.5, 1.0, float("nan"), float("-inf")])
+def test_invalid_max_chunk_does_not_hang(max_chunk_sec):
+    """強行截斷 ≤ 1 秒 / nan：原本切點 = 起點，poll() 無窮迴圈 → 按停止永遠不回應"""
+    import threading
+    result = {}
+
+    def run():
+        seg = SpeechSegmenter(1.5, max_chunk_sec, vad_fn=fake_vad)
+        out = feed_in_pieces(seg, speech(12.0))
+        out += seg.finish()
+        result["out"] = out
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(timeout=20)
+    assert not t.is_alive(), "切段卡在無窮迴圈"
+    chunks = result["out"]
+    assert chunks and all(len(c) >= RATE for c, _ in chunks[:-1])   # 每段至少 1 秒，沒有切出空段
+    assert abs(sum(len(c) for c, _ in chunks) - 12.0 * RATE) < 0.5 * RATE   # 語音沒有遺失
+
+
+@pytest.mark.parametrize("silence_sec", [0.0, -1.0, float("nan")])
+def test_invalid_silence_falls_back(silence_sec):
+    seg = SpeechSegmenter(silence_sec, 10.0, vad_fn=fake_vad)
+    assert seg.silence == int(1.5 * RATE)

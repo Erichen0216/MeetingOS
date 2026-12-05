@@ -3273,11 +3273,11 @@ async function saveSettings() {
     <div style="margin-top:6px;display:flex;gap:12px">
       <div style="flex:1">
         <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">靜音停頓 (秒)</label>
-        <input type="number" id="sSilenceSec" step="0.5" min="0.5" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
+        <input type="number" id="sSilenceSec" step="0.5" min="0.3" max="10" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
       </div>
       <div style="flex:1">
         <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">強行截斷 (秒)</label>
-        <input type="number" id="sMaxChunkSec" step="1" min="5" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
+        <input type="number" id="sMaxChunkSec" step="1" min="5" max="120" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
       </div>
     </div>
   </div>
@@ -3441,6 +3441,19 @@ async function loadSettingsAsrPicker() {
   }
 }
 
+const SETTINGS_FIELD_NAMES = {
+  silence_threshold_sec: '靜音停頓（0.3～10 秒）',
+  max_chunk_duration_sec: '強行截斷（5～120 秒）',
+};
+function settingsErrorText(d, status) {
+  // FastAPI 422：detail 是 [{loc: ['body', 欄位], msg}]
+  if (Array.isArray(d && d.detail)) {
+    const names = d.detail.map(e => SETTINGS_FIELD_NAMES[(e.loc || []).slice(-1)[0]] || (e.loc || []).slice(-1)[0]);
+    return '數值超出範圍：' + [...new Set(names)].join('、');
+  }
+  return (d && typeof d.detail === 'string') ? d.detail : ('伺服器錯誤 ' + status);
+}
+
 async function saveModalSettings() {
   const sel = settingsAsr && settingsAsr.picker.selected();
   const body = {
@@ -3461,7 +3474,12 @@ async function saveModalSettings() {
 
   try {
     const r = await fetch('/api/settings', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
-    const d = await r.json();
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      // 設定沒有存進去：不關閉視窗，讓使用者改正
+      toast('❌ 儲存失敗：' + settingsErrorText(d, r.status), 'error');
+      return;
+    }
     toast('✅ ' + d.message, 'success');
     if (d.asr_changed) toast('🎙 語音辨識模式會在下次開始錄音時套用', 'success');
     if (d.restart_required) toast('⚠️ 部分設定需重啟後生效', 'error');

@@ -18,7 +18,8 @@ except ImportError:
 
 from fastapi import FastAPI
 from backend.api.origin_guard import SameOriginGuard
-from fastapi.responses import FileResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 
 from backend.config import PROJECT_ROOT
 from backend.db.database import init_db
@@ -80,6 +81,15 @@ app = FastAPI(
 # 同源檢查：拒絕其他網站的 HTTP / WebSocket 請求（原本 CORS 為 "*"，任何網頁都能讀取會議資料）。
 # 前端與 API 同源，不需要 CORS。
 app.add_middleware(SameOriginGuard)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request, exc: RequestValidationError):
+    """欄位格式錯誤回 422，只回位置與原因，不回傳送進來的值：
+    原本預設會把輸入值放回 JSON，遇到 NaN 時編碼失敗變成 500；也避免把金鑰等輸入值回傳或寫進記錄"""
+    detail = [{"loc": list(e.get("loc", ())), "msg": e.get("msg", ""), "type": e.get("type", "")}
+              for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 # Routes
 app.include_router(meetings_api.router)

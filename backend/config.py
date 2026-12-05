@@ -3,6 +3,7 @@ MeetingOS 系統設定
 從 .env 讀取，提供全域 Settings 物件
 """
 
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,6 +17,23 @@ DATA_DIR.mkdir(exist_ok=True)
 
 def _env(key: str, default: str = "") -> str:
     return os.environ.get(key, default)
+
+
+# 語意切片參數的合理範圍（設定 API 與讀取 .env 共用）。
+# 強行截斷 ≤ 1 秒時切段器找不到切點、無窮迴圈，按停止永遠不回應，所以一定要擋
+SILENCE_THRESHOLD_RANGE = (0.3, 10.0)
+MAX_CHUNK_DURATION_RANGE = (5.0, 120.0)
+
+
+def _env_float(key: str, default: float, lo: float, hi: float) -> float:
+    """讀數值設定：無法解析或 nan / inf 用預設值，超出範圍則夾到邊界（.env 可能被手動改壞）"""
+    try:
+        value = float(_env(key, str(default)))
+    except ValueError:
+        return default
+    if not math.isfinite(value):
+        return default
+    return min(max(value, lo), hi)
 
 
 @dataclass
@@ -60,10 +78,10 @@ class Settings:
     vad_threshold: float = 0.5
     # 語意切片參數
     silence_threshold_sec: float = field(
-        default_factory=lambda: float(_env("SILENCE_THRESHOLD_SEC", "1.5"))
+        default_factory=lambda: _env_float("SILENCE_THRESHOLD_SEC", 1.5, *SILENCE_THRESHOLD_RANGE)
     )  # 停頓多久算「這句話講完了」
     max_chunk_duration_sec: float = field(
-        default_factory=lambda: float(_env("MAX_CHUNK_DURATION_SEC", "15.0"))
+        default_factory=lambda: _env_float("MAX_CHUNK_DURATION_SEC", 15.0, *MAX_CHUNK_DURATION_RANGE)
     )  # 連續講話的最大累積長度
 
     # 本機錄音裝置（APP 設定後儲存，/m start 也會用）
