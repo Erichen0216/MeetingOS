@@ -120,3 +120,61 @@ def test_frontend_file_urls_are_built_from_encoded_names():
     src = "\n".join(_index_html_lines())
     assert "f.url" not in src
     assert "'/api/files/' + encodeURIComponent(f.type) + '/' + encodeURIComponent(f.name)" in src
+
+
+# ── 上傳檔名 ──────────────────────────────
+
+@pytest.fixture
+def upload_dirs(tmp_path, monkeypatch):
+    """上傳寫到暫存資料夾，不碰真正的 backend/data"""
+    import backend.api.files as files_api
+    audio, video = tmp_path / "audio", tmp_path / "recordings"
+    audio.mkdir()
+    video.mkdir()
+    monkeypatch.setattr(files_api, "AUDIO_DIR", audio)
+    monkeypatch.setattr(files_api, "RECORDINGS_DIR", video)
+    return audio, video
+
+
+def _upload(client, kind, name, data=b"RIFF", ext=".wav"):
+    r = client.post(f"/api/files/upload/{kind}", data={"filename": name},
+                    files={"file": ("blob" + ext, data, "application/octet-stream")})
+    assert r.status_code == 200, r.text
+    return r.json()["filename"]
+
+
+@pytest.mark.parametrize("name, expected", [
+    # 原本 rstrip 去掉的是字元：report2020 → report202_1、report202_2
+    ("report2020", ["report2020.wav", "report2020_1.wav", "report2020_2.wav"]),
+    ("a_1", ["a_1.wav", "a_1_1.wav", "a_1_2.wav"]),
+    ("會議", ["會議.wav", "會議_1.wav", "會議_2.wav"]),
+])
+def test_upload_same_name_gets_sequence_number(client, upload_dirs, name, expected):
+    audio, _ = upload_dirs
+    got = [_upload(client, "audio", name, data=f"v{i}".encode()) for i in range(3)]
+    assert got == expected
+    assert [(audio / n).read_bytes() for n in got] == [b"v0", b"v1", b"v2"]   # 沒有互相覆蓋
+
+
+def test_upload_video_same_name(client, upload_dirs):
+    _, video = upload_dirs
+    got = [_upload(client, "video", "demo10", ext=".webm") for _ in range(2)]
+    assert got == ["demo10.webm", "demo10_1.webm"]
+
+
+def test_save_unique_concurrent_writes_do_not_overwrite(tmp_path):
+    """同名檔案同時存檔：以獨佔模式建立，每個都得到不同檔名、內容不互相覆蓋"""
+    from concurrent.futures import ThreadPoolExecutor
+    from backend.api.files import _save_unique
+    with ThreadPoolExecutor(8) as ex:
+        paths = list(ex.map(lambda i: _save_unique(tmp_path, "same.wav", str(i).encode()), range(16)))
+    assert len({p.name for p in paths}) == 16
+    assert sorted(int(p.read_bytes()) for p in paths) == list(range(16))
+
+
+def test_download_name_with_hash(client, upload_dirs):
+    """檔名含 # 時以編碼後的網址下載（前端以 encodeURIComponent 組網址）"""
+    name = _upload(client, "audio", "a#b", data=b"hash")
+    assert name == "a#b.wav"
+    r = client.get("/api/files/audio/a%23b.wav")
+    assert r.status_code == 200 and r.content == b"hash"
