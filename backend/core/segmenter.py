@@ -68,6 +68,16 @@ def convertible_bytes(n_bytes: int, rate: int, channels: int) -> int:
     return n_bytes - n_bytes % frame
 
 
+class Chunk(tuple):
+    """一句語音：(audio, start_ago)；forced = 連續說話超過上限而強行切開（這句其實還沒說完）。
+    維持兩個元素的 tuple，原本 `audio, ago = chunk` 的寫法不受影響。"""
+
+    def __new__(cls, audio: np.ndarray, start_ago: float, forced: bool = False):
+        obj = super().__new__(cls, (audio, start_ago))
+        obj.forced = forced
+        return obj
+
+
 class SpeechSegmenter:
     """把連續送入的 16 kHz 單聲道音訊切成以停頓為界的語句"""
 
@@ -142,8 +152,8 @@ class SpeechSegmenter:
                 continue
             if n - start >= self.max_len:
                 # 連續說話太久 → 在換氣空檔切開
-                cut = self._split_point(segs, start)
-                out.append(self._emit(start, cut))
+                cut, mid_speech = self._split_point(segs, start)
+                out.append(self._emit(start, cut, forced=mid_speech))
                 continue
             if start > 0:
                 # 人聲之前的靜音不必保留
@@ -165,29 +175,32 @@ class SpeechSegmenter:
 
     # ── 內部 ──────────────────────────
 
-    def _emit(self, start: int, end: int) -> Tuple[np.ndarray, float]:
+    def _emit(self, start: int, end: int, forced: bool = False) -> Chunk:
         n = len(self._buf)
         chunk = self._buf[start:end].copy()
         self._buf = self._buf[end:].copy()
-        return chunk, (n - start) / RATE
+        return Chunk(chunk, (n - start) / RATE, forced)
 
-    def _split_point(self, segs: List[Tuple[int, int]], start: int) -> int:
+    def _split_point(self, segs: List[Tuple[int, int]], start: int) -> Tuple[int, bool]:
         """在 [start, start + max_len] 內找切點：優先選最後一個換氣空檔的中點，
-        找不到（一口氣沒停）就選最後 2 秒內能量最低的位置"""
+        找不到（一口氣沒停）就選最後 2 秒內能量最低的位置。
+
+        回傳 (切點, 是否切在說話中途)：已經說完只是停頓不夠久時切在說話結束處，不算中途。
+        """
         limit = start + self.max_len
         min_cut = start + RATE  # 至少 1 秒，避免切出太短的片段
         last_end = segs[-1][1]
         if min_cut <= last_end and last_end + self.tail_pad <= limit:
             # 已經說完、只是停頓還不夠久 → 在說話結束處切
-            return last_end + self.tail_pad
+            return last_end + self.tail_pad, False
         for (_, e1), (s2, _) in reversed(list(zip(segs, segs[1:]))):
             mid = (e1 + s2) // 2
             if min_cut <= mid <= limit:
-                return mid
+                return mid, True
         lo = max(min_cut, limit - 2 * RATE)
         win = int(0.03 * RATE)
         region = self._buf[lo:limit]
         if len(region) <= win:
-            return limit
+            return limit, True
         energy = np.convolve(region ** 2, np.ones(win, dtype=np.float32), mode="valid")
-        return lo + int(np.argmin(energy)) + win // 2
+        return lo + int(np.argmin(energy)) + win // 2, True

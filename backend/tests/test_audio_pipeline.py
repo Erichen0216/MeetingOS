@@ -262,6 +262,22 @@ class TestPipelineStopDrain:
 
         assert asyncio.run(run()) == ["第1段", "第2段"]
 
+    def test_forced_split_has_no_trailing_period(self):
+        """強行切開的半句：原本結尾被補上「。」，句子在中間被斷開；以停頓結束的句子照常保留句號"""
+        import asyncio
+
+        async def run():
+            results = []
+            p = self._pipeline(results)
+            p.transcriber.transcribe = lambda a: ("我們今天要討論的是預算。" if a[0] < 0.15 else "分配的問題。", -0.1, "zh")
+            p.start(asyncio.get_running_loop())
+            p.push_chunk(self._chunk(1), "local_system", "系統音訊", continues=True)
+            p.push_chunk(self._chunk(2), "local_system", "系統音訊")
+            await p.stop(drain=True)
+            return results
+
+        assert asyncio.run(run()) == ["我們今天要討論的是預算", "分配的問題。"]
+
     def test_shutdown_does_not_wait(self):
         import asyncio
 

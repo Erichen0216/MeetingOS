@@ -263,7 +263,7 @@ def _echo_capture(monkeypatch, clock):
     cap = _capture(monkeypatch, clock)
     cap._mic_stream = object()
     sent = []
-    cap.on_chunk = lambda track, audio, name, ago: sent.append((track, round(len(audio) / RATE, 1), ago))
+    cap.on_chunk = lambda track, audio, name, ago, forced=False: sent.append((track, round(len(audio) / RATE, 1), ago))
     return cap, sent
 
 
@@ -444,3 +444,28 @@ def test_device_error_after_stop_is_not_reported():
     cap._running = False
     cap._read_mic()
     assert errors == []
+
+
+def test_forced_split_is_marked():
+    """連續說話超過上限而強行切開的片段標記 forced（轉錄後不加句號）；停頓切出的不標記"""
+    seg = make(silence_sec=1.5, max_chunk_sec=10.0)
+    chunks = feed_in_pieces(seg, np.concatenate([speech(25.0), silence(2.0)]))
+    assert len(chunks) >= 3
+    assert [getattr(c, "forced", False) for c in chunks[:-1]] == [True] * (len(chunks) - 1)
+    assert getattr(chunks[-1], "forced", False) is False          # 最後一段以停頓結束
+    audio, ago = chunks[0]                                          # 仍可當兩個元素的 tuple 拆開
+    assert len(audio) > 0 and ago > 0
+    assert all(getattr(c, "forced", False) is False for c in make().finish())
+
+
+def test_forced_flag_reaches_on_chunk():
+    """forced 旗標經由收音模組送到上層（含暫緩送出的麥克風語句）"""
+    import backend.core.local_audio as la
+    from backend.core.segmenter import Chunk
+    sent = []
+    cap = la.LocalAudioCapture(on_chunk=lambda track, audio, name, ago, forced=False: sent.append((track, forced)))
+    cap._held_mic = [(speech(1.0), 2.0, 0.0, True), (speech(1.0), 1.0, 0.0, False)]
+    cap._segmenters = {}
+    cap._release_held_mic(force=True)
+    cap._emit("system", *Chunk(speech(1.0), 1.0, True), forced=True)
+    assert sent == [("mic", True), ("mic", False), ("system", True)]
