@@ -3281,7 +3281,7 @@ async function saveSettings() {
     <div style="margin-top:6px;display:flex;gap:12px">
       <div style="flex:1">
         <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">靜音停頓 (秒)</label>
-        <input type="number" id="sSilenceSec" step="0.5" min="0.3" max="10" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
+        <input type="number" id="sSilenceSec" step="0.1" min="0.3" max="10" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
       </div>
       <div style="flex:1">
         <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px">強行截斷 (秒)</label>
@@ -3456,13 +3456,23 @@ const SETTINGS_FIELD_NAMES = {
 function settingsErrorText(d, status) {
   // FastAPI 422：detail 是 [{loc: ['body', 欄位], msg}]
   if (Array.isArray(d && d.detail)) {
-    const names = d.detail.map(e => SETTINGS_FIELD_NAMES[(e.loc || []).slice(-1)[0]] || (e.loc || []).slice(-1)[0]);
-    return '數值超出範圍：' + [...new Set(names)].join('、');
+    const keys = d.detail.map(e => (e.loc || []).slice(-1)[0]);
+    if (keys.length && keys.every(k => SETTINGS_FIELD_NAMES[k])) {
+      return '數值超出範圍：' + [...new Set(keys.map(k => SETTINGS_FIELD_NAMES[k]))].join('、');
+    }
+    return '設定格式錯誤';
   }
   return (d && typeof d.detail === 'string') ? d.detail : ('伺服器錯誤 ' + status);
 }
 
 async function saveModalSettings() {
+  // 數值欄位清空時 parseFloat 為 NaN，送出會變成 null 而被略過（看似存檔成功、其實沒改）
+  for (const [id, key] of [['sSilenceSec', 'silence_threshold_sec'], ['sMaxChunkSec', 'max_chunk_duration_sec']]) {
+    if (!Number.isFinite(parseFloat(document.getElementById(id).value))) {
+      toast('❌ 請填入' + SETTINGS_FIELD_NAMES[key], 'error');
+      return;
+    }
+  }
   const sel = settingsAsr && settingsAsr.picker.selected();
   const body = {
     llm_provider: document.getElementById('sLlmProvider').value,

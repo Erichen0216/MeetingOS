@@ -183,16 +183,17 @@ def test_in_range_segment_settings_saved(isolated):
     assert (d["silence_threshold_sec"], d["max_chunk_duration_sec"]) == (0.3, 120.0)
 
 
-@pytest.mark.parametrize("raw,expected", [
-    ("0", 5.0), ("-3", 5.0), ("nan", 15.0), ("inf", 15.0), ("abc", 15.0), ("", 15.0), ("999", 120.0), ("20", 20.0),
+@pytest.mark.parametrize("raw,expected,expected_silence", [
+    ("0", 5.0, 0.3), ("-3", 5.0, 0.3), ("nan", 15.0, 1.5), ("inf", 15.0, 1.5), ("abc", 15.0, 1.5),
+    ("", 15.0, 1.5), ("999", 120.0, 10.0), ("20", 20.0, 10.0), ("2", 5.0, 2.0),
 ])
-def test_hand_edited_env_is_clamped(isolated, raw, expected):
+def test_hand_edited_env_is_clamped(isolated, raw, expected, expected_silence):
     """.env 被手動改壞（0、負數、nan）：讀取時改用預設值或夾到範圍內，不讓錄音卡死或開始失敗"""
     os.environ["MAX_CHUNK_DURATION_SEC"] = raw
     os.environ["SILENCE_THRESHOLD_SEC"] = raw
     s = config.load_settings()
     assert s.max_chunk_duration_sec == expected
-    assert config.SILENCE_THRESHOLD_RANGE[0] <= s.silence_threshold_sec <= config.SILENCE_THRESHOLD_RANGE[1]
+    assert s.silence_threshold_sec == expected_silence
 
 
 def test_nan_literal_returns_422_not_500(isolated):
