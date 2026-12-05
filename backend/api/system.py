@@ -12,12 +12,16 @@ router = APIRouter()
 @router.get("/api/status")
 async def system_status():
     """系統狀態"""
+    state = recording_service.recording_state()
     return {
         "status": "running",
         "whisper_model": recording_service.settings.whisper_model,
 
         "current_meeting_id": recording_service.current_meeting_id,
-        "recording_state": recording_service.recording_state(),  # idle | recording | paused
+        "recording_state": state,  # idle | recording | paused
+        # 這場已錄的秒數（不含暫停）：重新整理頁面時恢復計時
+        "elapsed_sec": (round(recording_service.audio_pipeline.elapsed(), 1)
+                        if state != "idle" and recording_service.audio_pipeline else None),
     }
 
 

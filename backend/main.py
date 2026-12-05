@@ -116,7 +116,9 @@ ui_path = PROJECT_ROOT / "frontend" / "index.html"
 async def serve_ui():
     """前端 UI"""
     if ui_path.exists():
-        return FileResponse(ui_path, media_type="text/html")
+        # 不使用快取的舊頁面：沒有這個標頭時，瀏覽器 / WebView 可能直接用快取的頁面，
+        # 程式更新後仍顯示舊介面（實測發生過）。頁面在本機傳送，每次重新下載的成本可忽略
+        return FileResponse(ui_path, media_type="text/html", headers={"Cache-Control": "no-cache"})
     return {"message": "MeetingOS API 執行中（找不到前端 frontend/index.html）", "docs": "/docs"}
 
 

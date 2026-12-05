@@ -105,11 +105,13 @@ def test_rename_speaker_one_or_all(db, index_calls):
         assert sorted(s["id"] for s in r.json()["segments"]) == sorted([ids[0], ids[2]])
         assert _texts(db, "m1") == [("陳雅婷", "新第一句"), ("我", "第二句"), ("陳雅婷", "第三句")]
 
-        # 沒有實際改變：不重新索引
-        n = len(index_calls["reindex"])
+        # 前面 4 次修改的索引在背景更新：等它們都完成，再確認「沒有實際改變」不會重新索引
+        _wait_for(lambda: len(index_calls["reindex"]) == 4)
+        assert len(index_calls["reindex"]) == 4
         r = c.patch(f"/api/meetings/m1/segments/{ids[1]}", json={"text": "第二句"})
         assert r.status_code == 200 and r.json()["segments"] == []
-        assert len(index_calls["reindex"]) == n
+        time.sleep(0.3)
+        assert len(index_calls["reindex"]) == 4
 
 
 def test_edit_rejects_bad_input(db, index_calls):

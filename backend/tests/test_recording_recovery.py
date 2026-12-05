@@ -251,3 +251,35 @@ def test_cannot_delete_meeting_being_recorded(db, monkeypatch):
         monkeypatch.setattr(recording, "current_meeting_id", "live")
         r = c.delete("/api/meetings/live")
         assert r.status_code == 409 and "錄音" in r.json()["detail"]
+
+
+# ── 重新整理頁面 ──────────────────────
+
+def test_status_reports_elapsed_for_restoring_ui(db, monkeypatch):
+    """錄音中重新整理頁面：前端依 /api/status 恢復錄音中的畫面與計時"""
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    with TestClient(app) as c:
+        st = c.get("/api/status").json()
+        assert st["recording_state"] == "idle" and st["elapsed_sec"] is None
+
+        class Pipeline:
+            def elapsed(self):
+                return 75.26
+
+            async def stop(self, drain=True):
+                pass
+        monkeypatch.setattr(recording, "audio_pipeline", Pipeline())
+        monkeypatch.setattr(recording, "recording_state", lambda: "paused")
+        monkeypatch.setattr(recording, "current_meeting_id", "m-live")
+        st = c.get("/api/status").json()
+        assert (st["recording_state"], st["current_meeting_id"], st["elapsed_sec"]) == ("paused", "m-live", 75.3)
+
+
+def test_index_html_is_revalidated():
+    """程式更新後不能顯示快取的舊頁面"""
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    with TestClient(app) as c:
+        r = c.get("/")
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"

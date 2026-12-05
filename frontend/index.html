@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MeetingOS — 控制中心</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%99%3C/text%3E%3C/svg%3E">
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 
@@ -1481,9 +1482,10 @@ function addSubtitleLine(segment) {
   }
 }
 
-function addTranscriptSegment(segment, meetingId) {
+function addTranscriptSegment(segment, meetingId, beforeEl) {
   const area = document.getElementById('transcriptArea');
-  const now = new Date();
+  // 即時收到的段落顯示現在時間；重新整理後補回的段落顯示當時寫入的時間
+  const now = segment.created_at ? new Date(segment.created_at) : new Date();
   const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
 
   const seg = document.createElement('div');
@@ -1496,7 +1498,7 @@ function addTranscriptSegment(segment, meetingId) {
     <span class="seg-text">${esc(segment.text)}</span>
     ${SEG_ACTIONS_HTML}
   `;
-  area.insertBefore(seg, area.querySelector('.partial'));        // 暫定文字固定在最下方
+  area.insertBefore(seg, beforeEl || area.querySelector('.partial'));   // 暫定文字固定在最下方
   autoScrollTranscript(area);
 }
 
@@ -1586,7 +1588,7 @@ function updateTranscriptSegment(id, newText) {
   });
 }
 
-function onMeetingStart(data) {
+function onMeetingStart(data, restored) {
   currentMeetingId = data.meeting_id;
   // 自動更新 UI 狀態
   if (!recording) {
@@ -1609,7 +1611,7 @@ function onMeetingStart(data) {
     startTimer();
   }
 
-  toast(`🔴 錄製開始 — ${data.channel_name || '語音頻道'}`, 'success');
+  toast(restored ? '🔴 錄音進行中（已恢復畫面）' : `🔴 錄製開始 — ${data.channel_name || '語音頻道'}`, 'success');
 
   // 清除範例資料
   document.getElementById('transcriptArea').innerHTML = '';
@@ -1619,6 +1621,29 @@ function onMeetingStart(data) {
   // 清空字幕
   document.getElementById('subtitleScroll').innerHTML =
     '<div class="sub-line" style="justify-content:center;padding:12px"><span class="sub-text" style="color:rgba(255,255,255,0.3);font-size:13px">🎙 錄製中，等待語音...</span></div>';
+}
+
+// 重新整理頁面（或畫面重新載入）時後端可能還在錄音：原本畫面變回「尚未錄製」，
+// 沒有停止按鈕、按開始又顯示「已經在錄音中」，只能關閉程式。改為恢復錄音中的畫面與已轉好的逐字稿
+async function restoreRecordingState() {
+  const r = await fetch('/api/status').catch(() => null);
+  if (!r || !r.ok) return;
+  const st = await r.json();
+  if (!st.current_meeting_id || st.recording_state === 'idle' || recording) return;
+  const mid = st.current_meeting_id;
+  onMeetingStart({ meeting_id: mid }, true);
+  seconds = Math.floor(st.elapsed_sec || 0);
+  document.getElementById('recTimer').textContent = new Date(seconds * 1000).toISOString().substr(11, 8);
+  if (st.recording_state === 'paused') applyPausedUI(true);
+  const tr = await fetch('/api/meetings/' + encodeURIComponent(mid) + '/transcript').catch(() => null);
+  if (!tr || !tr.ok || currentMeetingId !== mid) return;
+  const td = await tr.json();
+  // 等待期間已由 WebSocket 收到的新段落排在後面：舊段落插在它們前面
+  const area = document.getElementById('transcriptArea');
+  const anchor = area.querySelector('.seg[data-id]') || null;
+  (td.segments || []).forEach(s => {
+    if (!area.querySelector('.seg[data-id="' + s.id + '"]')) addTranscriptSegment(s, mid, anchor);
+  });
 }
 
 function onMeetingStop(data) {
@@ -2604,6 +2629,7 @@ document.addEventListener('keydown', e => {
 
   // WebSocket — 嘗試連接後端
   connectWebSocket();
+  restoreRecordingState();
 
   // 第一次開啟：詢問是否啟用 AI 問答（API 金鑰）與 AI 即時校正
   checkFirstRunSetup();
