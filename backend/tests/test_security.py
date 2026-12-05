@@ -111,3 +111,11 @@ def test_frontend_chat_question_and_reply_are_escaped():
     assert "fullReply.replace(" not in src.replace("esc(fullReply).replace(", "")   # AI 回答
     assert r"""'<div class="chat-q">Q\uff1a' + esc(q) +""" in src                    # 使用者的問題
     assert "'<div class=\"summary-item\">' + esc(l) +" in src                       # 匯出摘要
+
+
+def test_frontend_file_urls_are_built_from_encoded_names():
+    """檔案播放 / 下載網址由前端以 encodeURIComponent 組成：
+    後端回傳的 url 未編碼，檔名含 # 時被當成網址片段而 404；也確保一定是 /api/files/ 路徑"""
+    src = "\n".join(_index_html_lines())
+    assert "f.url" not in src
+    assert "'/api/files/' + encodeURIComponent(f.type) + '/' + encodeURIComponent(f.name)" in src
