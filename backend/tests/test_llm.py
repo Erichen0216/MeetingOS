@@ -131,3 +131,25 @@ def test_think_stream_filter_matches_non_stream_strip():
     """逐字元送入的結果 = 非串流 _strip_think（兩條路徑對思考鏈的處理一致）"""
     raw = "<think>We need answer.</think>\n\n### 標題\n內容 <b>粗體</b>\n\n- 一\n- 二"
     assert _run_filter(list(raw)) == _strip_think(raw)
+
+
+# ── 服務網址與模型名稱 ──────────────────────
+
+@pytest.mark.parametrize("provider, model, base_url, expected", [
+    ("openrouter", "gpt-4o-mini", "", ("https://openrouter.ai/api/v1", "openai/gpt-4o-mini")),   # 後端預設值補上 openai/
+    ("openrouter", "anthropic/claude-x", "", ("https://openrouter.ai/api/v1", "anthropic/claude-x")),
+    ("openrouter", "openrouter/auto", "http://ignored", ("https://openrouter.ai/api/v1", "openrouter/auto")),
+    ("openai_compatible", "minimax-text-01", " https://api.minimax.io/v1 ", ("https://api.minimax.io/v1", "minimax-text-01")),
+    ("openai_compatible", "gpt-4o-mini", "http://127.0.0.1:1234/v1", ("http://127.0.0.1:1234/v1", "gpt-4o-mini")),
+])
+def test_resolve_endpoint(provider, model, base_url, expected):
+    from backend.core.llm import _resolve_endpoint
+    assert _resolve_endpoint(provider, model, base_url) == expected
+
+
+@pytest.mark.parametrize("base_url", ["", "   "])
+def test_openai_compatible_without_url_is_rejected(base_url):
+    """沒填網址：原本 base_url=None 會改送到 OpenAI 官方，金鑰被送到不相干的服務"""
+    from backend.core.llm import LLMConfigError, _resolve_endpoint
+    with pytest.raises(LLMConfigError):
+        _resolve_endpoint("openai_compatible", "m", base_url)

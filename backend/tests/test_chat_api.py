@@ -70,3 +70,16 @@ def test_chat_invalid_message_is_422(client, messages):
     """訊息缺 role / content 或 role 不合法：原本 m["role"] KeyError → 500"""
     r = client.post("/api/chat", json={"messages": messages, "use_rag": False})
     assert r.status_code == 422
+
+
+def test_openai_compatible_without_url_never_calls_out(client, monkeypatch):
+    """OpenAI 相容沒填網址：不建立連線（原本會把金鑰送到 OpenAI 官方），回覆說明要填網址"""
+    import backend.core.llm as llm
+    os.environ.update({"LLM_PROVIDER": "openai_compatible", "LLM_API_KEY": "sk-test-0000000000",  # pragma: allowlist secret
+                       "LLM_MODEL": "m", "LLM_BASE_URL": ""})
+    monkeypatch.setattr(llm, "_get_openai_client", lambda *a, **k: pytest.fail("不應建立連線"))
+    body = {"messages": [{"role": "user", "content": "問題"}], "use_rag": False}
+    with client.stream("POST", "/api/chat", json={**body, "stream": True}) as r:
+        events = [json.loads(line[6:]) for line in r.iter_lines() if line.startswith("data: ")]
+    assert events[-1]["type"] == "error" and "Base URL" in events[-1]["message"]
+    assert "Base URL" in client.post("/api/chat", json={**body, "stream": False}).json()["reply"]

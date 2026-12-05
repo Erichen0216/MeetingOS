@@ -98,6 +98,27 @@ def _finalize(text: Optional[str]) -> str:
     return to_traditional(_strip_think(text))
 
 
+class LLMConfigError(ValueError):
+    """AI 服務設定不完整；訊息直接顯示給使用者"""
+
+
+def _resolve_endpoint(provider: str, model: str, base_url: str):
+    """依供應商決定實際的服務網址與模型名稱。
+
+    - OpenRouter 的模型名稱是「供應商/模型」：沿用預設的 gpt-4o-mini 會被拒絕，自動補上 openai/
+    - OpenAI 相容沒填網址：原本 base_url=None 會改送到 OpenAI 官方，金鑰被送到不相干的服務；改為直接拒絕
+    """
+    model = (model or "").strip()
+    if provider == "openrouter":
+        if model.startswith("gpt-") and "/" not in model:
+            model = "openai/" + model
+        return OPENROUTER_BASE_URL, model
+    url = (base_url or "").strip()
+    if not url:
+        raise LLMConfigError("請在設定面板填寫「OpenAI 相容」服務的 Base URL")
+    return url, model
+
+
 def _get_openai_client(api_key: str, base_url: Optional[str] = None):
     return openai.OpenAI(api_key=api_key, base_url=base_url if base_url else None)
 
@@ -148,7 +169,7 @@ def chat_with_context(messages: List[Dict[str, str]], context_text: str) -> str:
 
 def _call_llm(provider: str, api_key: str, model: str, prompt: str, base_url: str = "") -> str:
     if provider in ["openrouter", "openai_compatible"]:
-        actual_base_url = OPENROUTER_BASE_URL if provider == "openrouter" else base_url
+        actual_base_url, model = _resolve_endpoint(provider, model, base_url)
         client = _get_openai_client(api_key, actual_base_url)
         resp = client.chat.completions.create(
             model=model,
@@ -232,7 +253,7 @@ async def correct_transcript_async(text: str) -> str:
 
 def _call_llm_chat(provider: str, api_key: str, model: str, system_prompt: str, messages: List[Dict[str, str]], base_url: str = "") -> str:
     if provider in ["openrouter", "openai_compatible"]:
-        actual_base_url = OPENROUTER_BASE_URL if provider == "openrouter" else base_url
+        actual_base_url, model = _resolve_endpoint(provider, model, base_url)
         client = _get_openai_client(api_key, actual_base_url)
         api_messages = [{"role": "system", "content": system_prompt}]
         for m in messages:
@@ -268,7 +289,7 @@ def stream_chat_with_context(messages: List[Dict[str, str]], context_text: str):
 {ZH_TW_RULE}"""
 
     if provider in ["openrouter", "openai_compatible"]:
-        actual_base_url = OPENROUTER_BASE_URL if provider == "openrouter" else base_url
+        actual_base_url, model = _resolve_endpoint(provider, model, base_url)
         client = _get_openai_client(api_key, actual_base_url)
         api_messages = [{"role": "system", "content": system_prompt}]
         for m in messages:
