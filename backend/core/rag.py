@@ -255,6 +255,13 @@ def _vector_search(query_text, meeting_ids=None, n_results=30):
 
 # ── RRF 融合 ──────────────────────────
 
+def _segment_key(item):
+    """同一個逐字稿段落的識別：會議 + 時間 + 說話者 + 文字。
+    原本只用文字當鍵，不同人 / 不同場說的同一句話（例：「好」「對」「沒問題」）只留一筆"""
+    return (item.get("meeting_id", ""), round(float(item.get("timestamp") or 0), 2),
+            item.get("speaker_name", ""), item["text"])
+
+
 def _rrf(vec_results, bm25_results, k=60, n=15):
     """Reciprocal Rank Fusion"""
     scores = {}
@@ -262,13 +269,13 @@ def _rrf(vec_results, bm25_results, k=60, n=15):
     methods = {}
 
     for rank, item in enumerate(vec_results):
-        key = item["text"]
+        key = _segment_key(item)
         scores[key] = scores.get(key, 0) + 1.0 / (k + rank)
         items.setdefault(key, item)
         methods.setdefault(key, set()).add("vector")
 
     for rank, item in enumerate(bm25_results):
-        key = item["text"]
+        key = _segment_key(item)
         scores[key] = scores.get(key, 0) + 1.0 / (k + rank)
         items.setdefault(key, item)
         methods.setdefault(key, set()).add("bm25")
