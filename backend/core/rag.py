@@ -43,6 +43,9 @@ def _get_client():
 _init_lock = threading.Lock()
 
 
+COLLECTION_NAME = "transcript_segments_e5"
+
+
 def _get_collection():
     """取得或建立 transcript segments collection
 
@@ -58,7 +61,7 @@ def _get_collection():
                     model_name=EMBEDDING_MODEL,
                 )
                 _collection = client.get_or_create_collection(
-                    name="transcript_segments_e5",
+                    name=COLLECTION_NAME,
                     embedding_function=ef,
                     metadata={"hnsw:space": "cosine"},
                 )
@@ -98,6 +101,18 @@ def index_segment(segment: TranscriptSegment):
             "language": segment.language or "zh",
         }],
     )
+
+
+def delete_meeting_index(meeting_id: str) -> None:
+    """刪除一場會議的檢索索引。刪除不需要 embedding：尚未載入模型時直接取 collection
+    （實測 0.1 秒），不必為了刪除載入約 20 秒的模型"""
+    col = _collection
+    if col is None:
+        try:
+            col = _get_client().get_collection(COLLECTION_NAME)
+        except Exception:
+            return          # 尚未建立任何索引
+    col.delete(where={"meeting_id": meeting_id})
 
 
 def index_meeting(meeting_id: str) -> int:

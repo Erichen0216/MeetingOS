@@ -215,3 +215,39 @@ def test_stop_waits_for_pending_corrections(db, monkeypatch):
 
     done, pending = asyncio.run(run())
     assert done == [True] and pending == 0
+
+
+# ── 會議改名 / 刪除 ──────────────────────
+
+def test_rename_and_delete_meeting(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    import backend.core.rag as rag
+    deleted_index = []
+    monkeypatch.setattr(rag, "delete_meeting_index", deleted_index.append)
+    _meeting(db, "m1", "completed", started=datetime(2026, 12, 1, 9), seg_ts=[1.0, 2.0])
+    _meeting(db, "m2", "completed", started=datetime(2026, 12, 1, 10), seg_ts=[1.0])
+    with TestClient(app) as c:
+        r = c.patch("/api/meetings/m1", json={"title": "  週會   第 3 次 "})
+        assert r.status_code == 200 and r.json()["title"] == "週會 第 3 次"
+        for bad in ["", "   ", "x" * 101]:
+            assert c.patch("/api/meetings/m1", json={"title": bad}).status_code == 422, bad
+        assert c.patch("/api/meetings/nope", json={"title": "x"}).status_code == 404
+
+        assert c.delete("/api/meetings/m1").status_code == 200
+        assert c.get("/api/meetings/m1").status_code == 404
+        assert deleted_index == ["m1"]
+        assert c.delete("/api/meetings/m1").status_code == 404
+    db.expire_all()
+    assert db.query(TranscriptSegment).filter_by(meeting_id="m1").count() == 0     # 逐字稿一併刪除
+    assert db.query(TranscriptSegment).filter_by(meeting_id="m2").count() == 1     # 其他會議不受影響
+
+
+def test_cannot_delete_meeting_being_recorded(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    _meeting(db, "live", "recording", started=datetime(2026, 12, 1, 9))
+    with TestClient(app) as c:
+        monkeypatch.setattr(recording, "current_meeting_id", "live")
+        r = c.delete("/api/meetings/live")
+        assert r.status_code == 409 and "錄音" in r.json()["detail"]
