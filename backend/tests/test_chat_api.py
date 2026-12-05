@@ -83,3 +83,20 @@ def test_openai_compatible_without_url_never_calls_out(client, monkeypatch):
         events = [json.loads(line[6:]) for line in r.iter_lines() if line.startswith("data: ")]
     assert events[-1]["type"] == "error" and "Base URL" in events[-1]["message"]
     assert "Base URL" in client.post("/api/chat", json={**body, "stream": False}).json()["reply"]
+
+
+def test_rrf_keeps_same_sentence_from_different_segments():
+    """檢索融合原本以文字當鍵：不同人 / 不同場說的同一句話只留一筆"""
+    from backend.core.rag import _rrf
+
+    def seg(mid, ts, spk, text):
+        return {"meeting_id": mid, "timestamp": ts, "speaker_name": spk, "text": text,
+                "time_display": "00:00:00", "score": 0.5}
+    a = seg("m1", 10.0, "我", "沒問題")
+    b = seg("m1", 30.0, "Eric", "沒問題")
+    c = seg("m2", 10.0, "我", "沒問題")
+    out = _rrf([a, b, c], [dict(a), seg("m1", 50.0, "我", "預算再確認")])
+    keys = [(r["meeting_id"], r["timestamp"], r["speaker_name"], r["text"]) for r in out]
+    assert len(keys) == 4 and len(set(keys)) == 4
+    assert out[0]["meeting_id"] == "m1" and out[0]["timestamp"] == 10.0   # 兩種檢索都找到的同一段排第一
+    assert out[0]["method"] == "bm25+vector"
