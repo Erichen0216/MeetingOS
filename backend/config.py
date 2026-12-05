@@ -92,8 +92,8 @@ class Settings:
         default_factory=lambda: int(_env("LOOPBACK_DEVICE_INDEX", "-1"))
     )  # -1 = 自動選擇
     my_speaker_name: str = field(
-        default_factory=lambda: _env("MY_SPEAKER_NAME", "我")
-    )
+        default_factory=lambda: _env("MY_SPEAKER_NAME", "我").strip() or "我"
+    )  # 空白時用「我」：逐字稿的發言者欄位不能是空的
 
     # 第一次開啟時的設定視窗（AI 問答金鑰、AI 即時校正）是否已完成或略過
     setup_completed: bool = field(

@@ -3037,214 +3037,6 @@ async function deleteFile(type, name) {
   }
 }
 
-// ── Settings Panel ──────────────────────────────
-
-let settingsOpen = false;
-
-function toggleSettings() {
-  settingsOpen = !settingsOpen;
-  let panel = document.getElementById('settingsPanel');
-
-  if (settingsOpen) {
-    if (!panel) { createSettingsPanel(); panel = document.getElementById('settingsPanel'); }
-    panel.classList.remove('hidden');
-    document.getElementById('settingsBtn').classList.add('active');
-    loadSettings();
-  } else {
-    if (panel) panel.classList.add('hidden');
-    document.getElementById('settingsBtn').classList.remove('active');
-  }
-}
-
-function createSettingsPanel() {
-  const div = document.createElement('div');
-  div.id = 'settingsPanel';
-  div.className = 'file-browser';
-  div.innerHTML = `
-    <div class="file-browser-box" style="width:520px;">
-      <div class="fb-header">
-        <span class="fb-title">⚙️ 系統設定</span>
-        <button class="preview-close" onclick="toggleSettings()">✕</button>
-      </div>
-      <div class="fb-list" style="padding:16px 20px;" id="settingsForm">
-        <div class="fb-empty">載入中...</div>
-      </div>
-    </div>
-  `;
-  document.body.appendChild(div);
-}
-
-async function loadSettings() {
-  const form = document.getElementById('settingsForm');
-  try {
-    const res = await fetch('/api/settings');
-    const s = await res.json();
-
-    form.innerHTML = `
-      <div class="s-section">📂 儲存路徑</div>
-      ${sField('recordings_dir', '錄影目錄', s.recordings_dir, 'text')}
-      ${sField('audio_dir', '錄音目錄', s.audio_dir, 'text')}
-      ${sField('transcripts_dir', '逐字稿目錄', s.transcripts_dir, 'text')}
-
-      <div class="s-section">🤖 摘要引擎</div>
-      ${sSelect('llm_provider', '摘要方式', s.llm_provider, [
-        ['extractive', '📊 Extractive (內建/免費)'],
-        ['openai', '🟢 OpenAI API'],
-        ['gemini', '🔵 Google Gemini API'],
-      ])}
-      ${sField('llm_api_key', 'API Key', s.llm_api_key, 'password')}
-      ${sField('llm_model', '模型名稱', s.llm_model, 'text')}
-
-      <div class="s-section">🎙 語音辨識 (Whisper)</div>
-      ${sSelect('whisper_device', '運算裝置', s.whisper_device, [
-        ['cpu', '🖥 CPU (省 VRAM)'],
-        ['cuda', '⚡ GPU (CUDA)'],
-      ])}
-      ${sSelect('whisper_model', '模型', s.whisper_model, [
-        ['breeze-asr-25', 'Breeze-ASR-25（台灣中文、中英夾雜，最準；需 GPU，首次下載約 1.6 GB）'],
-        ['large-v3', 'Large-v3（需 GPU）'],
-        ['medium', 'Medium'],
-        ['small', 'Small（沒有 NVIDIA 顯示卡時使用）'],
-        ['base', 'Base'],
-        ['tiny', 'Tiny (最快)'],
-      ])}
-      ${sField('whisper_initial_prompt', '專有名詞提示（下次錄音生效）', s.whisper_initial_prompt, 'text')}
-      <div style="font-size:10px;color:var(--text-muted);margin:-4px 0 8px">填入會議中常出現、容易聽錯的名詞，以頓號分隔，例如：ChatGPT、自然語言處理、DNN</div>
-      ${sSelect('whisper_compute_type', '精度', s.whisper_compute_type, [
-        ['int8_float16', 'INT8 + FP16（GPU 推薦，省 VRAM）'],
-        ['int8', 'INT8 (CPU 推薦)'],
-        ['float16', 'FP16 (GPU 推薦)'],
-        ['float32', 'FP32 (最精確)'],
-      ])}
-
-      <div class="s-section">✂️ 語意切片</div>
-      ${sRange('silence_threshold_sec', '停頓閾值 (秒)', s.silence_threshold_sec, 0.5, 5.0, 0.1)}
-      ${sRange('max_chunk_duration_sec', '最大段落長度 (秒)', s.max_chunk_duration_sec, 3, 30, 1)}
-
-      <div class="s-section">🎤 本機錄音裝置</div>
-      <div class="s-row">
-        <label class="s-label">麥克風（你的聲音）</label>
-        <select class="modal-input" data-key="mic_device_index" id="settMicDev" style="margin-bottom:0;">
-          <option value="-1">自動選擇</option>
-        </select>
-      </div>
-      <div class="s-row">
-        <label class="s-label">系統音訊（Loopback）</label>
-        <select class="modal-input" data-key="loopback_device_index" id="settLoopbackDev" style="margin-bottom:0;">
-          <option value="-1">自動選擇</option>
-        </select>
-      </div>
-      ${sField('my_speaker_name', '你的名稱', s.my_speaker_name, 'text')}
-      <div style="font-size:11px;color:var(--text-muted);margin:-4px 0 8px 0">ℹ️ Discord /m start 會使用這裡設定的裝置。推薦選 SteelSeries Sonar - Chat 作為系統音訊。</div>
-
-      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
-        <button class="modal-btn secondary" onclick="toggleSettings()">取消</button>
-        <button class="modal-btn primary" onclick="saveSettings()">💾 儲存設定</button>
-      </div>
-    `;
-
-    // LLM provider 切換時顯示/隱藏 API key
-    const providerSel = form.querySelector('[data-key="llm_provider"]');
-    providerSel.addEventListener('change', () => {
-      const isLLM = providerSel.value !== 'extractive';
-      form.querySelector('[data-key="llm_api_key"]').closest('.s-row').style.display = isLLM ? '' : 'none';
-      form.querySelector('[data-key="llm_model"]').closest('.s-row').style.display = isLLM ? '' : 'none';
-    });
-    providerSel.dispatchEvent(new Event('change'));
-
-    // 載入音訊裝置清單
-    try {
-      const devRes = await fetch('/api/audio-devices');
-      const devData = await devRes.json();
-      const micSel = document.getElementById('settMicDev');
-      const lbSel = document.getElementById('settLoopbackDev');
-
-      devData.devices.filter(d => d.is_input).forEach(d => {
-        const opt = document.createElement('option');
-        opt.value = d.index;
-        opt.textContent = `${d.name} (${d.host_api})`;
-        if (d.index === s.mic_device_index) opt.selected = true;
-        micSel.appendChild(opt);
-      });
-
-      devData.devices.filter(d => d.is_loopback).forEach(d => {
-        const opt = document.createElement('option');
-        opt.value = d.index;
-        opt.textContent = d.name;
-        if (d.index === s.loopback_device_index) opt.selected = true;
-        lbSel.appendChild(opt);
-      });
-    } catch (e) {
-      console.warn('Could not load audio devices:', e);
-    }
-
-  } catch (err) {
-    form.innerHTML = `<div class="fb-empty">❌ 載入失敗：${esc(err.message)}</div>`;
-  }
-}
-
-function sField(key, label, value, type) {
-  // 值放進 HTML 屬性：跳脫引號等字元（例：專有名詞提示裡的 "）
-  const safe = String(value || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-  return `<div class="s-row">
-    <label class="s-label">${label}</label>
-    <input class="modal-input" data-key="${key}" type="${type}" value="${safe}" style="margin-bottom:0;">
-  </div>`;
-}
-
-function sSelect(key, label, value, options) {
-  const opts = options.map(([v, l]) =>
-    `<option value="${v}" ${v === value ? 'selected' : ''}>${l}</option>`
-  ).join('');
-  return `<div class="s-row">
-    <label class="s-label">${label}</label>
-    <select class="modal-input" data-key="${key}" style="margin-bottom:0;">${opts}</select>
-  </div>`;
-}
-
-function sRange(key, label, value, min, max, step) {
-  return `<div class="s-row">
-    <label class="s-label">${label} <span class="s-val" id="v_${key}">${value}</span></label>
-    <input type="range" data-key="${key}" min="${min}" max="${max}" step="${step}" value="${value}"
-      style="width:100%;accent-color:var(--accent);"
-      oninput="document.getElementById('v_${key}').textContent=this.value">
-  </div>`;
-}
-
-async function saveSettings() {
-  const form = document.getElementById('settingsForm');
-  const payload = {};
-
-  form.querySelectorAll('[data-key]').forEach(el => {
-    const key = el.dataset.key;
-    let val = el.value;
-    if (el.type === 'range') val = parseFloat(val);
-    if (key === 'mic_device_index' || key === 'loopback_device_index') val = parseInt(val);
-    payload[key] = val;
-  });
-
-  try {
-    const res = await fetch('/api/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-
-    if (res.ok) {
-      toast(`✅ ${data.message}`, 'success');
-      if (data.restart_required) {
-        toast('⚠️ 部分設定需要重啟才會生效', 'error');
-      }
-      toggleSettings();
-    } else {
-      toast(`❌ 儲存失敗：${data.detail || '未知錯誤'}`, 'error');
-    }
-  } catch (err) {
-    toast(`❌ 儲存失敗：${err.message}`, 'error');
-  }
-}
-
 </script>
 
 <!-- ── Settings Modal ─────────────────── -->
@@ -3290,6 +3082,9 @@ async function saveSettings() {
         <option value="zh,en">中英雙語（各轉一次取較佳）</option>
       </select>
     </div>
+    <label for="sInitialPrompt" style="font-size:11px;color:var(--text-muted);display:block;margin:10px 0 4px">專有名詞提示（下次開始錄音生效）</label>
+    <input type="text" id="sInitialPrompt" maxlength="300" placeholder="例：ChatGPT、自然語言處理、人名" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
+    <div style="font-size:10px;color:var(--text-muted);margin-top:4px">會議中常出現、容易辨識錯的詞，用頓號或逗號分隔</div>
   </div>
 
   <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
@@ -3326,6 +3121,8 @@ async function saveSettings() {
       <select id="sLoopbackDev" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
         <option value="-1">自動選擇</option>
       </select>
+      <label for="sMySpeakerName" style="font-size:11px;color:var(--text-muted);display:block;margin:10px 0 4px">你的名稱（逐字稿中麥克風的發言者）</label>
+      <input type="text" id="sMySpeakerName" maxlength="30" placeholder="我" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
     </div>
   </div>
 
@@ -3416,6 +3213,8 @@ async function loadModalSettings() {
     document.getElementById('sLlmModel').value = d.llm_model || '';
     loadSettingsAsrPicker();
     document.getElementById('sWhisperLang').value = d.whisper_language || 'zh';
+    document.getElementById('sInitialPrompt').value = d.whisper_initial_prompt || '';
+    document.getElementById('sMySpeakerName').value = d.my_speaker_name || '';
     document.getElementById('sSilenceSec').value = d.silence_threshold_sec || 3.0;
     document.getElementById('sMaxChunkSec').value = d.max_chunk_duration_sec || 20.0;
     document.getElementById('sEnableCorrection').checked = d.enable_correction !== false;
@@ -3505,6 +3304,8 @@ async function saveModalSettings() {
     llm_base_url: document.getElementById('sLlmBaseUrl').value,
     ...(sel && sel.id !== settingsAsr.current ? asrPresetBody(sel) : {}),
     whisper_language: document.getElementById('sWhisperLang').value,
+    whisper_initial_prompt: document.getElementById('sInitialPrompt').value.trim(),
+    my_speaker_name: document.getElementById('sMySpeakerName').value.trim() || '我',
     silence_threshold_sec: parseFloat(document.getElementById('sSilenceSec').value),
     max_chunk_duration_sec: parseFloat(document.getElementById('sMaxChunkSec').value),
     enable_correction: document.getElementById('sEnableCorrection').checked,
