@@ -2064,62 +2064,86 @@ function getActiveMeetingIds() {
   return [sel.value];
 }
 
+let chatInFlight = false;   // 上一題還在檢索 / 回答中
+
 async function sendChat() {
   const input = document.getElementById('chatInput');
   const q = input.value.trim();
   if (!q) return;
+  // 同時送出兩題時，第二題會帶著還沒有答案的第一題，兩個回答寫回歷史的順序也會錯亂
+  if (chatInFlight) { toast('⏳ 上一題還在回答中，請稍候', 'error'); return; }
+  chatInFlight = true;
+  try {
+    await runChat(q, input);
+  } finally {
+    chatInFlight = false;
+  }
+}
+
+async function runChat(q, input) {
   const meetingIds = getActiveMeetingIds();
   const area = document.getElementById('chatArea');
   const bubble = document.createElement('div');
   bubble.className = 'chat-bubble';
-  bubble.innerHTML = '<div class="chat-q">Q\uff1a' + esc(q) + '</div><div class="chat-a" style="color:var(--text-muted);font-style:italic">\u231b Hybrid RAG \u641c\u5c0b\u4e2d...</div>';
+  bubble.innerHTML = '<div class="chat-q">Q：' + esc(q) + '</div><div class="chat-a" style="color:var(--text-muted);font-style:italic">⌛ Hybrid RAG 搜尋中...</div>';
   area.appendChild(bubble);
   area.scrollTop = area.scrollHeight;
   input.value = '';
+  // 送出當下的對話：回答期間切換會議或開新對話（chatHistory 被換成新陣列）時，回答不會寫進新的對話
+  const history = chatHistory;
   const userMsg = { role: 'user', content: q };
-  chatHistory.push(userMsg);
+  history.push(userMsg);
 
   const answerEl = bubble.querySelector('.chat-a');
   let fullReply = '';
   let sourcesHtml = '';
   let ragBadge = '';
-  let finished = false;   // \u5df2\u5b8c\u6210\uff08\u6210\u529f\u3001\u5931\u6557\u6216\u6c92\u6709\u5167\u5bb9\uff09\uff1a\u4e4b\u5f8c\u7684\u4e8b\u4ef6\u4e00\u5f8b\u5ffd\u7565
+  let finished = false;   // 已完成（成功、失敗或沒有內容）：之後的事件一律忽略
 
-  // \u9019\u4e00\u554f\u6c92\u6709\u5f97\u5230\u56de\u7b54\uff1a\u5f9e\u5c0d\u8a71\u6b77\u53f2\u62ff\u6389\uff0c\u4e0b\u6b21\u63d0\u554f\u4e0d\u6703\u5e36\u8457\u6c92\u6709\u7b54\u6848\u7684\u554f\u984c
+  // 這一問沒有得到完整回答：從對話歷史拿掉，下次提問不會帶著沒有答案的問題
   const dropQuestion = () => {
-    const i = chatHistory.indexOf(userMsg);
-    if (i >= 0) chatHistory.splice(i, 1);
+    const i = history.indexOf(userMsg);
+    if (i >= 0) history.splice(i, 1);
+  };
+  const renderReply = (text, footer) => {
+    answerEl.innerHTML = esc(text).replace(/\n/g, '<br>') + footer;
   };
   const fail = (msg) => {
     if (finished) return;
     finished = true;
     dropQuestion();
-    answerEl.textContent = '\u274c ' + msg;
+    if (fullReply.trim()) {
+      // 已經顯示部分回答（例：串流中途斷線）：保留內容，附註可能不完整
+      renderReply(fullReply.trim(), '<div class="chat-sources" style="color:var(--warning)">⚠️ ' + esc(msg) + '（回答可能不完整）</div>');
+      return;
+    }
+    answerEl.textContent = '❌ ' + msg;
     answerEl.style.color = 'var(--danger)';
   };
   const finish = () => {
     if (finished) return;
     finished = true;
-    if (!fullReply.trim()) {
+    const reply = fullReply.trim();
+    if (!reply) {
       dropQuestion();
-      answerEl.textContent = '\u26a0\ufe0f AI \u6c92\u6709\u56de\u8986\u5167\u5bb9\uff0c\u8acb\u518d\u554f\u4e00\u6b21';   // \u26a0\ufe0f AI \u6c92\u6709\u56de\u8986\u5167\u5bb9\uff0c\u8acb\u518d\u554f\u4e00\u6b21
+      answerEl.textContent = '⚠️ AI 沒有回覆內容，請再問一次';
       answerEl.style.color = 'var(--text-muted)';
       return;
     }
-    chatHistory.push({ role: 'assistant', content: fullReply });
-    answerEl.innerHTML = esc(fullReply).replace(/\n/g, '<br>') + '<div class="chat-sources">' + ragBadge + '</div>' + sourcesHtml;
+    history.push({ role: 'assistant', content: reply });
+    renderReply(reply, '<div class="chat-sources">' + ragBadge + '</div>' + sourcesHtml);
   };
 
   try {
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ meeting_ids: meetingIds, messages: chatHistory, use_rag: true, stream: true })
+      body: JSON.stringify({ meeting_ids: meetingIds, messages: history, use_rag: true, stream: true })
     });
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      fail(typeof err.detail === 'string' ? err.detail : 'API \u5931\u6557');
+      fail(typeof err.detail === 'string' ? err.detail : 'API 失敗');
       return;
     }
 
@@ -2127,7 +2151,7 @@ async function sendChat() {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    answerEl.innerHTML = '<span class="stream-cursor">\u258b</span>';
+    answerEl.innerHTML = '<span class="stream-cursor">▋</span>';
     answerEl.style = '';
 
     while (true) {
@@ -2149,18 +2173,18 @@ async function sendChat() {
           if (evt.type === 'sources') {
             if (evt.sources && evt.sources.length > 0) {
               sourcesHtml = '<div class="chat-sources">' + evt.sources.map(s => {
-                const methodBadge = s.method && s.method.includes('+') ? ' \ud83d\udd00' : '';
+                const methodBadge = s.method && s.method.includes('+') ? ' 🔀' : '';
                 return '<span class="source-tag">' + esc(s.speaker) + ' @ ' + esc(s.time) + ' (' + (Number(s.score)*100).toFixed(0) + '%)' + methodBadge + '</span>';
               }).join('') + '</div>';
             }
             ragBadge = evt.rag_used
-              ? '<span class="source-tag" style="background:var(--accent-glow);color:var(--accent);">Hybrid RAG \u2713</span>'
-              : '<span class="source-tag">\u5168\u6587</span>';
+              ? '<span class="source-tag" style="background:var(--accent-glow);color:var(--accent);">Hybrid RAG ✓</span>'
+              : '<span class="source-tag">全文</span>';
           }
 
           else if (evt.type === 'chunk' && !finished) {
             fullReply += evt.content;
-            answerEl.innerHTML = esc(fullReply).replace(/\n/g, '<br>') + '<span class="stream-cursor">\u258b</span>';
+            renderReply(fullReply, '<span class="stream-cursor">▋</span>');
             area.scrollTop = area.scrollHeight;
           }
 
@@ -2174,10 +2198,10 @@ async function sendChat() {
         } catch (e) {}
       }
     }
-    // 連線結束但沒收到 done（例：伺服器中斷）：已收到的內容照常完成
+    // 連線正常結束但沒收到 done：已收到的內容照常完成
     finish();
   } catch (err) {
-    fail(err.message);
+    fail('連線中斷：' + err.message);
   }
   area.scrollTop = area.scrollHeight;
 }
