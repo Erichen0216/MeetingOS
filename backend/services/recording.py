@@ -158,11 +158,11 @@ async def _index_segment_async(segment: TranscriptSegment):
         logger.warning(f"RAG index error (non-fatal): {e}")
 
 
-def on_local_audio_chunk(track: str, audio, speaker_name: str, start_ago: float = 0.0):
+def on_local_audio_chunk(track: str, audio, speaker_name: str, start_ago: float = 0.0, forced: bool = False):
     """Local Audio Capture → Audio Pipeline 的橋接"""
     # track: "mic" 或 "system"
     speaker_id = f"local_{track}"
-    audio_pipeline.push_chunk(audio, speaker_id, speaker_name, start_ago)
+    audio_pipeline.push_chunk(audio, speaker_id, speaker_name, start_ago, continues=forced)
 
 
 def on_local_audio_partial(track: str, audio, speaker_name: str, start_ago: float = 0.0):

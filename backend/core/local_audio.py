@@ -69,11 +69,12 @@ class LocalAudioCapture:
                  on_partial: Optional[Callable] = None,
                  on_device_error: Optional[Callable] = None):
         """
-        on_chunk(track: str, audio: np.ndarray, speaker_name: str, start_ago: float)
+        on_chunk(track: str, audio: np.ndarray, speaker_name: str, start_ago: float, forced: bool)
           track: "mic" 或 "system"
           audio: float32 numpy array, 16kHz mono（一句話，以停頓為界）
           speaker_name: 說話者名稱
           start_ago: 這句開頭距離現在幾秒（換算會議時間戳記用）
+          forced: 連續說話超過強行截斷秒數而切開（這句還沒說完，轉錄後不加句號）
         on_partial(track, audio, speaker_name, start_ago)：參數同上，audio 是還沒說完的
           這一句（到目前為止）。只用來顯示暫定文字，這句說完後仍會以 on_chunk 送出。
         on_device_error(track)：錄音中這一軌的裝置讀取失敗（拔除、停用、驅動錯誤），
@@ -469,11 +470,13 @@ class LocalAudioCapture:
                 try:
                     self._feed(track)
                     self._pad_idle(track)
-                    for audio, ago in self._segmenters[track].poll():
+                    for chunk in self._segmenters[track].poll():
+                        audio, ago = chunk
+                        forced = getattr(chunk, "forced", False)
                         if track == "mic":
-                            self._held_mic.append((audio, ago, time.time()))
+                            self._held_mic.append((audio, ago, time.time(), forced))
                         else:
-                            self._emit(track, audio, ago)
+                            self._emit(track, audio, ago, forced)
                 except Exception as e:
                     # 丟掉這一軌的緩衝，避免持續出錯時無限累積；同一軌只警告一次
                     self._segmenters[track].reset()
@@ -521,7 +524,7 @@ class LocalAudioCapture:
         system = self._segmenters.get("system")
         pending = system.pending_speech_ago if system else None
         keep = []
-        for i, (audio, ago, held_at) in enumerate(self._held_mic):
+        for i, (audio, ago, held_at, forced) in enumerate(self._held_mic):
             waited = now - held_at
             ago_now = ago + waited
             end_ago = ago_now - len(audio) / self.TARGET_RATE
@@ -529,7 +532,7 @@ class LocalAudioCapture:
                     and pending is not None and pending > end_ago):
                 keep = self._held_mic[i:]      # 依序送出：後面的語句也一起等
                 break
-            self._emit("mic", audio, ago_now)
+            self._emit("mic", audio, ago_now, forced)
         self._held_mic = keep
 
     def _reset_idle_clock(self):
@@ -602,10 +605,10 @@ class LocalAudioCapture:
                 for audio, ago in finished:
                     self._emit(track, audio, ago)
 
-    def _emit(self, track: str, audio: np.ndarray, start_ago: float):
+    def _emit(self, track: str, audio: np.ndarray, start_ago: float, forced: bool = False):
         speaker = self._my_name if track == "mic" else "系統音訊"
         rms = float(np.sqrt(np.mean(audio ** 2))) if len(audio) else 0.0
         logger.info(f"[{track}] Flushing chunk: {len(audio) / self.TARGET_RATE:.1f}s, "
                     f"rms={rms:.4f}, speaker={speaker}")
         if self.on_chunk:
-            self.on_chunk(track, audio, speaker, start_ago)
+            self.on_chunk(track, audio, speaker, start_ago, forced)

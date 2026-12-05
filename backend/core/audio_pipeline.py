@@ -513,11 +513,12 @@ class AudioPipeline:
         return max(0.0, now - self._meeting_start_time - paused)
 
     def push_chunk(self, audio: np.ndarray, speaker_id: str, speaker_name: str,
-                   start_ago: float = 0.0):
+                   start_ago: float = 0.0, continues: bool = False):
         """推入音訊 chunk（非同步安全）
 
         start_ago：這句開頭距離現在幾秒。時間戳記標在開口說話的時間，
         而不是切段送出的時間（句子結束再加上停頓秒數）。
+        continues：連續說話超過上限而強行切開，這句還沒說完 → 轉錄結果結尾不加句號。
         """
         if not self._running:
             return
@@ -526,7 +527,7 @@ class AudioPipeline:
                 # 在推入當下就換算成會議時間：若在佇列中排隊時剛好暫停 / 繼續，時間戳仍正確
                 self._loop.call_soon_threadsafe(
                     self._enqueue_final,
-                    (audio, speaker_id, speaker_name, max(0.0, self.elapsed() - start_ago))
+                    (audio, speaker_id, speaker_name, max(0.0, self.elapsed() - start_ago), continues)
                 )
         except Exception as e:
             logger.warning(f"Failed to push chunk: {e}")
@@ -596,8 +597,9 @@ class AudioPipeline:
                 continue
 
             self._finals_waiting -= 1
-            audio, speaker_id, speaker_name, timestamp = item  # timestamp：會議時間（秒，不含暫停）
-            emitted = await self._handle_final(audio, speaker_id, speaker_name, timestamp)
+            audio, speaker_id, speaker_name, timestamp, *rest = item  # timestamp：會議時間（秒，不含暫停）
+            emitted = await self._handle_final(audio, speaker_id, speaker_name, timestamp,
+                                               continues=bool(rest and rest[0]))
             if emitted:
                 self._partial_shown.discard(speaker_id)   # 畫面收到正式文字時會一併移除暫定文字
             elif speaker_id in self._partial_shown:
@@ -644,7 +646,7 @@ class AudioPipeline:
         except Exception as e:
             logger.error(f"Partial callback error: {e}")
 
-    async def _handle_final(self, audio, speaker_id, speaker_name, timestamp) -> bool:
+    async def _handle_final(self, audio, speaker_id, speaker_name, timestamp, continues: bool = False) -> bool:
         """轉錄一句正式語句並回調；回傳是否產生了正式文字"""
         # 靜音過濾
         if self.quality_guard.is_silent(audio):
@@ -679,6 +681,9 @@ class AudioPipeline:
 
         # 輸出一律繁體中文 + 全形標點（Whisper 即使有 initial_prompt 仍會輸出簡體）
         text = to_traditional_transcript(text.strip())
+        if continues and text.endswith("。") and len(text) > 1:
+            # 強行切開的半句：原本結尾被補上「。」，句子在中間被斷開；下一段接著說
+            text = text[:-1]
 
         # 喇叭回音：麥克風收到的系統音訊（系統那句已先轉錄，見 echo_filter.py）
         end = timestamp + len(audio) / 16000
