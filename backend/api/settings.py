@@ -151,7 +151,10 @@ def _write_env(env: dict):
         if key not in written_keys:
             lines.append(f"{key}={value}")
 
-    ENV_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # 先寫暫存檔再取代：寫到一半當機 / 斷電時 .env 不會只剩一半（設定與金鑰遺失）
+    tmp = ENV_PATH.with_name(ENV_PATH.name + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.replace(tmp, ENV_PATH)
 
 
 def _mask_key(key: str) -> str:

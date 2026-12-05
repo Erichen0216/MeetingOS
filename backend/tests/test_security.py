@@ -229,3 +229,25 @@ def test_frontend_start_button_guarded_while_loading():
     body = src.split("async function startLocalRec() {", 1)[1][:500]
     assert "if (startingRec || recording) return;" in body
     assert "recBtn.disabled = true;" in body
+
+
+def test_large_upload_is_streamed_intact(client, upload_dirs):
+    """上傳分段寫入（原本整個檔案先讀進記憶體），內容與大小正確"""
+    import os as _os
+    audio, _ = upload_dirs
+    data = _os.urandom(3 * 1024 * 1024 + 123)
+    r = client.post("/api/files/upload/audio", data={"filename": "big"},
+                    files={"file": ("blob.wav", data, "application/octet-stream")}).json()
+    assert r["size_bytes"] == len(data)
+    assert (audio / "big.wav").read_bytes() == data
+
+
+@pytest.mark.parametrize("kind, name, ext, mime", [
+    ("audio", "song", ".mp3", "audio/mpeg"),
+    ("video", "clip", ".mp4", "video/mp4"),
+])
+def test_media_type_follows_extension(client, upload_dirs, kind, name, ext, mime):
+    """播放用的 MIME 依副檔名（原本錄影一律 video/webm、錄音一律 audio/wav）"""
+    fname = _upload(client, kind, name, ext=ext)
+    r = client.get(f"/api/files/{kind}/{fname}")
+    assert r.status_code == 200 and r.headers["content-type"].startswith(mime)
