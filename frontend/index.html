@@ -1908,13 +1908,17 @@ function stopRecord() {
   // 停止本機錄音：後端會先把最後一段語音轉錄完才回應，
   // 必須等它完成再匯出，否則匯出內容會少掉最後的段落
   (async () => {
+    let stoppedId = null;
     try {
-      await fetch('/api/local-recording/stop', { method: 'POST' });
+      const r = await fetch('/api/local-recording/stop', { method: 'POST' });
+      stoppedId = (await r.json().catch(() => ({}))).meeting_id || null;
     } catch (e) {
       // 停止失敗也照樣嘗試匯出已有的內容
     }
-    if (meetingId) {
-      autoExportMeeting(meetingId);
+    // 以後端回報實際停止的那一場為準（前端記的 ID 可能被其他操作改掉）
+    const exportId = stoppedId || meetingId;
+    if (exportId) {
+      autoExportMeeting(exportId);
     }
   })();
 }
@@ -1925,6 +1929,9 @@ async function autoExportMeeting(meetingId) {
     const d = await r.json();
     if (r.ok) {
       toast('📄 已匯出 ' + d.segment_count + ' 段逐字稿', 'success');
+      // 匯出完成前已經開始新的一場：不要把上一場的摘要、下載連結放進新一場的畫面
+      // （檔案可在「📁 檔案」中找到）
+      if (recording) return;
 
       // 顯示摘要到摘要區
       const summaryEl = document.querySelector('.summary-area');
@@ -1955,6 +1962,12 @@ async function autoExportMeeting(meetingId) {
 
 // ── 歷史會議回放 ─────────────────────
 async function loadMeetingHistory(meetingId) {
+  // 錄音中開啟歷史會議：原本會把畫面換成舊會議、問答對象改成舊會議，
+  // 新的逐字稿接在舊會議畫面後面，停止時匯出的也是舊會議
+  if (recording) {
+    toast('⚠️ 錄音中無法開啟歷史會議，請先停止錄音', 'error');
+    return;
+  }
   try {
     // 取得會議資訊
     const mr = await fetch('/api/meetings/' + meetingId);
