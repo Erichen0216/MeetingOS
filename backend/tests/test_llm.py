@@ -95,3 +95,39 @@ def test_unreachable_ollama_enters_cooldown(fake_ollama):
     assert asyncio.run(llm.correct_transcript_async("原文")) == "原文"
     assert asyncio.run(llm.correct_transcript_async("原文")) == "原文"
     assert len(calls) == 1  # 冷卻期間不再嘗試連線
+
+
+# ── 串流問答的思考鏈過濾 ──────────────────────
+
+def _run_filter(chunks):
+    from backend.core.llm import ThinkStreamFilter
+    f = ThinkStreamFilter()
+    out = [f.feed(c) for c in chunks] + [f.flush()]
+    return "".join(out)
+
+
+@pytest.mark.parametrize("chunks, expected", [
+    # 原本：<think>…</think> 在同一段 → 停在思考中，整段回答消失
+    (["<think>先想一下</think>答案第一段。", "\n\n", "第二段"], "答案第一段。\n\n第二段"),
+    # 原本：只有換行的段落被 strip() 丟掉，段落黏在一起
+    (["第一點", "\n", "第二點", "\n\n", "第三點"], "第一點\n第二點\n\n第三點"),
+    # 標籤被切在兩段之間
+    (["<thi", "nk>想", "很久</th", "ink>", "\n\n答案"], "答案"),
+    (["前言<think>x</think>後文"], "前言後文"),
+    (["<think>", "思考", "</think>", "答案"], "答案"),
+    # 未閉合的思考鏈（輸出被截斷）之後全部捨棄
+    (["答案", "<think>被截斷"], "答案"),
+    # 不是標籤的 < 照常輸出
+    (["x < y 而且 a <", "b"], "x < y 而且 a <b"),
+    (["答案結尾 <"], "答案結尾 <"),
+    # 只有思考鏈、沒有答案
+    (["<think>只有思考</think>", "\n"], ""),
+])
+def test_think_stream_filter(chunks, expected):
+    assert _run_filter(chunks) == expected
+
+
+def test_think_stream_filter_matches_non_stream_strip():
+    """逐字元送入的結果 = 非串流 _strip_think（兩條路徑對思考鏈的處理一致）"""
+    raw = "<think>We need answer.</think>\n\n### 標題\n內容 <b>粗體</b>\n\n- 一\n- 二"
+    assert _run_filter(list(raw)) == _strip_think(raw)

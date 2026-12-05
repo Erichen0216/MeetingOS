@@ -40,6 +40,55 @@ def _strip_think(text: Optional[str]) -> str:
     return text.strip()
 
 
+class ThinkStreamFilter:
+    """串流版的思考鏈過濾：逐段送入 LLM 輸出，只回傳 <think>…</think> 以外的文字。
+
+    原本逐 chunk 判斷：<think>…</think> 在同一個 chunk 時會停在「思考中」狀態，
+    整段回答被丟掉；標籤被切在兩個 chunk 之間（"<thi" + "nk>"）也認不出來；
+    只有換行的 chunk 被 strip() 判為空白而丟掉，回答的段落全部黏在一起。
+    """
+    OPEN, CLOSE = "<think>", "</think>"
+
+    def __init__(self):
+        self._buf = ""
+        self._in_think = False
+        self._started = False      # 已送出第一個非空白字元（之前的空白 / 換行略過，同非串流的 strip）
+
+    def feed(self, text: str) -> str:
+        self._buf += text
+        out = []
+        while True:
+            tag = self.CLOSE if self._in_think else self.OPEN
+            i = self._buf.find(tag)
+            if i >= 0:
+                if not self._in_think:
+                    out.append(self._buf[:i])
+                self._buf = self._buf[i + len(tag):]
+                self._in_think = not self._in_think
+                continue
+            # 結尾可能是被切開的標籤開頭（例如 "<thi"），先留著等下一段
+            keep = next((k for k in range(min(len(tag) - 1, len(self._buf)), 0, -1)
+                         if tag.startswith(self._buf[-k:])), 0)
+            cut = len(self._buf) - keep
+            if not self._in_think:
+                out.append(self._buf[:cut])
+            self._buf = self._buf[cut:]
+            break
+        return self._emit("".join(out))
+
+    def flush(self) -> str:
+        """串流結束：送出留著的尾巴（未閉合的 <think> 之後全部捨棄，同非串流）"""
+        rest = "" if self._in_think else self._buf
+        self._buf = ""
+        return self._emit(rest)
+
+    def _emit(self, text: str) -> str:
+        if not self._started:
+            text = text.lstrip()
+            self._started = bool(text)
+        return text
+
+
 # 所有提示詞共用的輸出語言規則（模型不一定遵守，輸出端另以 _finalize 轉換保底）
 ZH_TW_RULE = "請一律使用繁體中文（台灣）回答，不可使用簡體字；人名、專有名詞與英文原文可保留原樣。"
 
@@ -231,21 +280,17 @@ def stream_chat_with_context(messages: List[Dict[str, str]], context_text: str):
             temperature=0.5,
             stream=True,
         )
-        in_think = False
+        think = ThinkStreamFilter()
         for chunk in stream:
             delta = chunk.choices[0].delta if chunk.choices else None
             if delta and delta.content:
-                text = delta.content
-                # 處理可能的思考鏈
-                if "<think>" in text:
-                    in_think = True
-                    text = text.split("<think>")[0]
-                if "</think>" in text:
-                    in_think = False
-                    text = text.split("</think>")[-1]
-                if not in_think and text.strip():
+                text = think.feed(delta.content)
+                if text:
                     # 逐 chunk 轉繁體（跨 chunk 的詞組無法整體判斷，以提示詞要求繁體為主、此處保底）
                     yield to_traditional(text)
+        tail = think.flush()
+        if tail:
+            yield to_traditional(tail)
     else:
         yield "⚠️ 不支援的 LLM 供應商設定，請至設定面板重新選擇。"
 

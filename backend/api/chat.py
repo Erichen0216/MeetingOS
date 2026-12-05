@@ -4,7 +4,7 @@ AI 助手 Chat API — Hybrid RAG + SSE Streaming
 
 import json
 import logging
-from typing import List, Dict, Optional
+from typing import List, Literal, Optional
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
@@ -21,9 +21,15 @@ logger = logging.getLogger("meetingos.chat")
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
+class ChatMessage(BaseModel):
+    # 原本是任意 dict：缺 role 時 m["role"] KeyError → 500
+    role: Literal["user", "assistant"]
+    content: str
+
+
 class ChatRequest(BaseModel):
     meeting_ids: Optional[List[str]] = None  # None/"ALL" = 全部, [...ids] = 特定會議
-    messages: List[Dict[str, str]]
+    messages: List[ChatMessage]
     use_rag: bool = True
     stream: bool = False  # True = SSE streaming
 
@@ -37,8 +43,9 @@ async def chat_endpoint(req: ChatRequest):
     用 Hybrid RAG 檢索相關段落，回傳 AI 助手的回答。
     支援 stream=true 時切換為 SSE。
     """
+    messages = [m.model_dump() for m in req.messages]
     user_query = ""
-    for m in reversed(req.messages):
+    for m in reversed(messages):
         if m["role"] == "user":
             user_query = m["content"]
             break
@@ -72,7 +79,7 @@ async def chat_endpoint(req: ChatRequest):
     # Streaming
     if req.stream:
         return StreamingResponse(
-            _sse_generator(req.messages, context_text, sources, req.use_rag),
+            _sse_generator(messages, context_text, sources, req.use_rag),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -82,7 +89,7 @@ async def chat_endpoint(req: ChatRequest):
         )
 
     # 非串流
-    ai_reply = await run_in_threadpool(chat_with_context, req.messages, context_text)
+    ai_reply = await run_in_threadpool(chat_with_context, messages, context_text)
     return {
         "reply": ai_reply,
         "sources": sources,
@@ -107,6 +114,8 @@ async def _sse_generator(messages, context_text, sources, rag_used):
         # 例外原文多為英文，只記在 log；回給使用者的訊息一律繁體中文
         message = "AI 回覆失敗，請確認設定面板中的 LLM 供應商、API Key、模型名稱與網路連線。"
         yield f"data: {json.dumps({'type': 'error', 'message': message}, ensure_ascii=False)}\n\n"
+        # 失敗時不送 done：原本 done 緊接在後，前端以空白回答蓋掉錯誤訊息、還把空回答寫進對話歷史
+        return
 
     # 送完畢信號
     yield f"data: {json.dumps({'type': 'done', 'full_reply': full_reply}, ensure_ascii=False)}\n\n"

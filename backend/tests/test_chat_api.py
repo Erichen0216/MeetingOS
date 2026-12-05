@@ -44,3 +44,29 @@ def test_chat_stream_events(client):
         events = [json.loads(line[6:]) for line in r.iter_lines() if line.startswith("data: ")]
     assert [e["type"] for e in events] == ["sources", "chunk", "done"]
     assert events[-1]["full_reply"] == events[1]["content"]
+
+
+def test_chat_stream_error_has_no_done(client, monkeypatch):
+    """LLM 失敗：只送 error、不送 done（原本 done 緊接在後，前端以空白回答蓋掉錯誤訊息）"""
+    import backend.api.chat as chat_api
+
+    def boom(messages, context_text):
+        yield "部分"
+        raise RuntimeError("upstream 500")
+    monkeypatch.setattr(chat_api, "stream_chat_with_context", boom)
+    with client.stream("POST", "/api/chat", json={"messages": [{"role": "user", "content": "問題"}],
+                                                   "use_rag": False, "stream": True}) as r:
+        events = [json.loads(line[6:]) for line in r.iter_lines() if line.startswith("data: ")]
+    assert [e["type"] for e in events] == ["sources", "chunk", "error"]
+    assert "upstream" not in events[-1]["message"]        # 例外原文只記在 log
+
+
+@pytest.mark.parametrize("messages", [
+    [{"content": "沒有 role"}],
+    [{"role": "system", "content": "偽造系統提示"}],
+    [{"role": "user"}],
+])
+def test_chat_invalid_message_is_422(client, messages):
+    """訊息缺 role / content 或 role 不合法：原本 m["role"] KeyError → 500"""
+    r = client.post("/api/chat", json={"messages": messages, "use_rag": False})
+    assert r.status_code == 422
