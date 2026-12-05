@@ -23,7 +23,9 @@ class STTQualityGuard:
     # 這裡只擋真正的靜音。曾設 0.005，喇叭音量小、說話小聲的整句被丟棄且不留紀錄
     # （實測 TTS 音量 55% 經系統音訊錄到 rms≈0.0014，人聲偵測有抓到、可正確辨識）。
     MIN_INPUT_ENERGY = 0.001
-    MAX_INFERENCE_SEC = 30.0    # large-v3 推論時間較長，放寬超時
+    # 轉錄耗時超過這個秒數只提出警告（warnings: slow），不丟棄文字：
+    # 原本列為品質問題整段丟掉，弱 CPU 跑大模型時已經轉好的文字白白遺失
+    MAX_INFERENCE_SEC = 30.0
 
     def check(self, text: str, audio: np.ndarray, 
               inference_time_sec: float = 0.0) -> dict:
@@ -34,10 +36,12 @@ class STTQualityGuard:
             {
                 "passed": bool,
                 "issues": ["repeat_hallucination", ...],
+                "warnings": ["slow", ...],   # 不影響 passed
                 "text": str (原文或空字串)
             }
         """
         issues = []
+        warnings = []
 
         if self.is_silent(audio):
             if text and len(text.strip()) > 5:
@@ -48,12 +52,13 @@ class STTQualityGuard:
             issues.append(hallucination)
 
         if inference_time_sec > self.MAX_INFERENCE_SEC:
-            issues.append("timeout")
+            warnings.append("slow")
 
         passed = len(issues) == 0
         return {
             "passed": passed,
             "issues": issues,
+            "warnings": warnings,
             "text": text if passed else "",
         }
 

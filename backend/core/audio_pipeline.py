@@ -673,6 +673,9 @@ class AudioPipeline:
         if not check_result["passed"]:
             logger.warning(f"Quality check failed for {speaker_name}: {check_result['issues']}")
             return False
+        if "slow" in check_result.get("warnings", ()):
+            logger.warning(f"Slow transcription: {inference_ms / 1000:.1f}s for {len(audio) / 16000:.1f}s of audio "
+                           f"(text kept; consider a faster speech recognition mode)")
 
         # 輸出一律繁體中文 + 全形標點（Whisper 即使有 initial_prompt 仍會輸出簡體）
         text = to_traditional_transcript(text.strip())
