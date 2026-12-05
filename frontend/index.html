@@ -2037,7 +2037,7 @@ async function toggleMeetingHistory() {
     list.innerHTML = d.meetings.map(m => {
       const title = m.title || m.channel_name || '未命名會議';
       const date = m.started_at ? new Date(m.started_at).toLocaleString('zh-TW') : '未知時間';
-      const segs = m.segment_count || 0;
+      const segs = Number(m.segment_count) || 0;
       return '<div data-id="' + esc(m.id) + '" onclick="loadMeetingHistory(this.dataset.id);document.getElementById(\'historyPanel\').remove()" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-bottom:6px;cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor=\'var(--accent)\';this.style.background=\'var(--bg-600)\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.background=\'\'">' +
         '<div style="font-size:13px;color:var(--text-primary);font-weight:500">' + esc(title) + '</div>' +
         '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">' + date + ' · ' + segs + ' 段逐字稿</div>' +
@@ -2927,9 +2927,12 @@ function renderFiles() {
     const date = new Date(f.modified);
     const dateStr = `${date.getFullYear()}/${String(date.getMonth()+1).padStart(2,'0')}/${String(date.getDate()).padStart(2,'0')} ${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`;
 
+    // 網址由前端以類型 + 編碼後的檔名組成：後端回傳的 url 未編碼，檔名含 # ? % 時播放 / 下載會 404；
+    // 也確保一定是本機 /api/files/ 路徑（不會是 javascript: 等其他協定）
+    const url = '/api/files/' + encodeURIComponent(f.type) + '/' + encodeURIComponent(f.name);
     const playBtn = (f.type === 'video' || f.type === 'audio')
-      ? `<button class="fb-action-btn" data-url="${esc(f.url)}" data-type="${esc(f.type)}" onclick="playInline(this, this.dataset.url, this.dataset.type)">▶</button>`
-      : `<button class="fb-action-btn" data-url="${esc(f.url)}" onclick="viewTranscript(this.dataset.url)">👁</button>`;
+      ? `<button class="fb-action-btn" data-url="${esc(url)}" data-type="${esc(f.type)}" onclick="playInline(this, this.dataset.url, this.dataset.type)">▶</button>`
+      : `<button class="fb-action-btn" data-url="${esc(url)}" onclick="viewTranscript(this.dataset.url)">👁</button>`;
 
     return `
       <div class="fb-item-wrap">
@@ -2941,7 +2944,7 @@ function renderFiles() {
           </div>
           <div class="fb-actions">
             ${playBtn}
-            <button class="fb-action-btn" data-url="${esc(f.url)}" data-name="${esc(f.name)}" onclick="downloadFile(this.dataset.url, this.dataset.name)">⬇</button>
+            <button class="fb-action-btn" data-url="${esc(url)}" data-name="${esc(f.name)}" onclick="downloadFile(this.dataset.url, this.dataset.name)">⬇</button>
             <button class="fb-action-btn delete" data-type="${esc(f.type)}" data-name="${esc(f.name)}" onclick="deleteFile(this.dataset.type, this.dataset.name)">🗑</button>
           </div>
         </div>
@@ -2995,13 +2998,15 @@ function showSummaryPopup(content) {
       <pre style="flex:1;overflow-y:auto;background:var(--bg-800);border-radius:8px;
         padding:14px;font-size:12px;line-height:1.7;color:var(--text-primary);
         white-space:pre-wrap;word-break:break-all;font-family:'Inter',monospace;
-        border:1px solid var(--border);margin-bottom:14px;">${content.replace(/</g,'&lt;')}</pre>
+        border:1px solid var(--border);margin-bottom:14px;"></pre>
       <div class="modal-actions">
         <button class="modal-btn secondary" onclick="this.closest('.modal-overlay').remove()">關閉</button>
         <button class="modal-btn primary" onclick="navigator.clipboard.writeText(this.closest('.modal-overlay').querySelector('pre').textContent);toast('📋 已複製','success')">📋 複製</button>
       </div>
     </div>
   `;
+  // 以純文字放入：原本只把 < 換成 &lt;，原文中的 &amp; 等字樣會被解碼成 &，顯示與複製都會失真
+  overlay.querySelector('pre').textContent = content;
   document.body.appendChild(overlay);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
 }
