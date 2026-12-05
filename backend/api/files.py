@@ -50,6 +50,25 @@ def _file_in(base: Path, filename: str) -> Path:
     return path
 
 
+def _save_unique(base: Path, filename: str, content: bytes) -> Path:
+    """存成 base/filename；同名已存在時改用 名稱_1、名稱_2…（以原始名稱加序號）。
+
+    原本用 stem.rstrip(f"_{n}") 去掉上一個序號，但 rstrip 去掉的是「字元」而不是字尾：
+    report2020 的結尾 0 會被吃掉，存成 report202_1。
+    以獨佔模式建立檔案，兩個同名上傳同時進來也不會互相覆蓋。
+    """
+    stem, ext = Path(filename).stem, Path(filename).suffix
+    counter = 0
+    while True:
+        dest = base / (filename if counter == 0 else f"{stem}_{counter}{ext}")
+        try:
+            with dest.open("xb") as f:
+                f.write(content)
+            return dest
+        except FileExistsError:
+            counter += 1
+
+
 def _default_filename(ext: str) -> str:
     """產生預設檔名（時間戳）"""
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -74,18 +93,9 @@ async def upload_video(
     else:
         safe_name = _default_filename(ext)
 
-    dest = RECORDINGS_DIR / safe_name
-
-    # 避免覆蓋：加上序號
-    counter = 1
-    while dest.exists():
-        stem = dest.stem.rstrip(f"_{counter-1}")
-        dest = RECORDINGS_DIR / f"{stem}_{counter}{ext}"
-        counter += 1
-
-    # 儲存
+    # 儲存（同名時加序號，不覆蓋）
     content = await file.read()
-    dest.write_bytes(content)
+    dest = _save_unique(RECORDINGS_DIR, safe_name, content)
     size_mb = len(content) / (1024 * 1024)
     logger.info(f"Video saved: {dest.name} ({size_mb:.1f} MB)")
 
@@ -114,16 +124,8 @@ async def upload_audio(
     else:
         safe_name = _default_filename(ext)
 
-    dest = AUDIO_DIR / safe_name
-
-    counter = 1
-    while dest.exists():
-        stem = dest.stem.rstrip(f"_{counter-1}")
-        dest = AUDIO_DIR / f"{stem}_{counter}{ext}"
-        counter += 1
-
     content = await file.read()
-    dest.write_bytes(content)
+    dest = _save_unique(AUDIO_DIR, safe_name, content)
     size_mb = len(content) / (1024 * 1024)
     logger.info(f"Audio saved: {dest.name} ({size_mb:.1f} MB)")
 
