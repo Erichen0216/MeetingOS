@@ -14,6 +14,12 @@ from pathlib import Path
 _TMP = Path(tempfile.mkdtemp(prefix="meetingos-test-"))
 os.environ["DB_URL"] = f"sqlite:///{(_TMP / 'meetings.db').as_posix()}"
 
+# load_settings() 會把 backend/.env 的每一項寫進環境變數：不讀使用者真正的 .env，
+# 否則 .env 裡的 DB_URL 會蓋掉上面的暫存資料庫，金鑰等設定也會被帶進測試
+import backend.config as _config  # noqa: E402
+
+_config.BACKEND_ROOT = _TMP
+
 
 def pytest_sessionfinish(session, exitstatus):
     from backend.db import database
