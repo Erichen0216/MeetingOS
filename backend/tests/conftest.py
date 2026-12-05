@@ -13,6 +13,8 @@ from pathlib import Path
 
 _TMP = Path(tempfile.mkdtemp(prefix="meetingos-test-"))
 os.environ["DB_URL"] = f"sqlite:///{(_TMP / 'meetings.db').as_posix()}"
+# TestClient 預設以 Host: testserver 送出請求；後端只接受本機名稱（見 origin_guard.py）
+os.environ["MEETINGOS_ALLOWED_HOSTS"] = "testserver"
 
 # load_settings() 會把 backend/.env 的每一項寫進環境變數：不讀使用者真正的 .env，
 # 否則 .env 裡的 DB_URL 會蓋掉上面的暫存資料庫，金鑰等設定也會被帶進測試
