@@ -11,11 +11,13 @@ MeetingOS 語句切段 — 以「有沒有人在說話」決定切點
   - 沒有人聲的音訊直接丟棄，只保留一小段當下一句的開頭
 """
 
+import math
 from typing import Callable, List, Optional, Tuple
 
 import numpy as np
 
 RATE = 16000
+MIN_MAX_CHUNK_SEC = 2.0
 
 # vad_fn(audio_16k_mono) -> [(start_sample, end_sample), ...]
 VadFn = Callable[[np.ndarray], List[Tuple[int, int]]]
@@ -72,6 +74,13 @@ class SpeechSegmenter:
     def __init__(self, silence_sec: float = 1.5, max_chunk_sec: float = 10.0,
                  vad_fn: Optional[VadFn] = None,
                  preroll_sec: float = 0.3, tail_pad_sec: float = 0.2):
+        # 最後一道防線（設定 API 與 config 已檢查範圍）：強行截斷必須明顯大於
+        # _split_point 的最短片段 1 秒，否則切點 = 起點、poll() 無窮迴圈
+        if not math.isfinite(silence_sec) or silence_sec <= 0:
+            silence_sec = 1.5
+        if not math.isfinite(max_chunk_sec):
+            max_chunk_sec = 10.0
+        max_chunk_sec = max(max_chunk_sec, MIN_MAX_CHUNK_SEC)
         self.silence = int(silence_sec * RATE)
         self.max_len = int(max_chunk_sec * RATE)
         self.preroll = int(preroll_sec * RATE)

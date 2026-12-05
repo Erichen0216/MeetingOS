@@ -6,12 +6,13 @@
 import os
 import logging
 from pathlib import Path
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from backend.config import BACKEND_ROOT, DATA_DIR, load_settings
+from backend.config import (BACKEND_ROOT, DATA_DIR, MAX_CHUNK_DURATION_RANGE,
+                            SILENCE_THRESHOLD_RANGE, load_settings)
 from backend.core import asr_presets
 
 logger = logging.getLogger("meetingos.settings")
@@ -65,6 +66,11 @@ class SettingsResponse(BaseModel):
     asr_setup_completed: bool
 
 
+# 限定範圍的數值欄位（不接受 nan / inf）；超出範圍回 422，不寫入 .env
+SilenceSec = Annotated[float, Field(ge=SILENCE_THRESHOLD_RANGE[0], le=SILENCE_THRESHOLD_RANGE[1], allow_inf_nan=False)]
+MaxChunkSec = Annotated[float, Field(ge=MAX_CHUNK_DURATION_RANGE[0], le=MAX_CHUNK_DURATION_RANGE[1], allow_inf_nan=False)]
+
+
 class SettingsUpdate(BaseModel):
     # 儲存路徑
     recordings_dir: Optional[str] = None
@@ -85,8 +91,8 @@ class SettingsUpdate(BaseModel):
     whisper_initial_prompt: Optional[str] = None
 
     # 語意切片
-    silence_threshold_sec: Optional[float] = None
-    max_chunk_duration_sec: Optional[float] = None
+    silence_threshold_sec: Optional[SilenceSec] = None
+    max_chunk_duration_sec: Optional[MaxChunkSec] = None
 
     # 即時糾錯
     enable_correction: Optional[bool] = None

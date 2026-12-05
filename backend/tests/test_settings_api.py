@@ -158,3 +158,49 @@ def test_asr_question_is_pending_for_existing_users(isolated):
     client.put("/api/settings", json={"setup_completed": True})
     d = client.get("/api/settings").json()
     assert d["setup_completed"] is True and d["asr_setup_completed"] is False
+
+
+@pytest.mark.parametrize("field,value", [
+    ("max_chunk_duration_sec", 0), ("max_chunk_duration_sec", -5), ("max_chunk_duration_sec", 1),
+    ("max_chunk_duration_sec", 1e9), ("silence_threshold_sec", 0), ("silence_threshold_sec", -1),
+    ("silence_threshold_sec", 100),
+])
+def test_out_of_range_segment_settings_rejected(isolated, field, value):
+    """強行截斷設 0 / 負數會讓切段無窮迴圈；超出範圍一律 422、不寫入 .env"""
+    client, env_file = isolated
+    before = env_file.read_text(encoding="utf-8")
+    r = client.put("/api/settings", json={field: value})
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["loc"][-1] == field
+    assert env_file.read_text(encoding="utf-8") == before
+
+
+def test_in_range_segment_settings_saved(isolated):
+    client, _ = isolated
+    r = client.put("/api/settings", json={"silence_threshold_sec": 0.3, "max_chunk_duration_sec": 120})
+    assert r.status_code == 200
+    d = client.get("/api/settings").json()
+    assert (d["silence_threshold_sec"], d["max_chunk_duration_sec"]) == (0.3, 120.0)
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("0", 5.0), ("-3", 5.0), ("nan", 15.0), ("inf", 15.0), ("abc", 15.0), ("", 15.0), ("999", 120.0), ("20", 20.0),
+])
+def test_hand_edited_env_is_clamped(isolated, raw, expected):
+    """.env 被手動改壞（0、負數、nan）：讀取時改用預設值或夾到範圍內，不讓錄音卡死或開始失敗"""
+    os.environ["MAX_CHUNK_DURATION_SEC"] = raw
+    os.environ["SILENCE_THRESHOLD_SEC"] = raw
+    s = config.load_settings()
+    assert s.max_chunk_duration_sec == expected
+    assert config.SILENCE_THRESHOLD_RANGE[0] <= s.silence_threshold_sec <= config.SILENCE_THRESHOLD_RANGE[1]
+
+
+def test_nan_literal_returns_422_not_500(isolated):
+    """JSON 裡的 NaN：原本 422 錯誤訊息會帶回輸入值 NaN，編碼失敗變成 500"""
+    client, env_file = isolated
+    before = env_file.read_text(encoding="utf-8")
+    r = client.put("/api/settings", content=b'{"silence_threshold_sec": NaN}',
+                   headers={"Content-Type": "application/json"})
+    assert r.status_code == 422
+    assert "input" not in r.json()["detail"][0]          # 不回傳輸入值
+    assert env_file.read_text(encoding="utf-8") == before
