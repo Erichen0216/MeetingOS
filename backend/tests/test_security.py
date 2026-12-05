@@ -109,7 +109,8 @@ def test_frontend_chat_question_and_reply_are_escaped():
     src = "\n".join(_index_html_lines())
     assert "function esc(" in src
     assert "fullReply.replace(" not in src.replace("esc(fullReply).replace(", "")   # AI 回答
-    assert r"""'<div class="chat-q">Q\uff1a' + esc(q) +""" in src                    # 使用者的問題
+    assert "answerEl.innerHTML = esc(text).replace(" in src                          # AI 回答（renderReply）
+    assert "'<div class=\"chat-q\">Q：' + esc(q) +" in src                           # 使用者的問題
     assert "'<div class=\"summary-item\">' + esc(l) +" in src                       # 匯出摘要
 
 
