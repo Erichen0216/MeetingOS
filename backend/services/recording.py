@@ -84,7 +84,9 @@ async def on_transcript(result: TranscriptResult):
 
     # 每次讀取最新設定：在設定視窗開啟 / 關閉 AI 校正後立即生效，不必重啟
     if load_settings().enable_correction:
-        asyncio.create_task(_async_correct_transcript(seg_id, current_meeting_id, result.text))
+        task = asyncio.create_task(_async_correct_transcript(seg_id, current_meeting_id, result.text))
+        _pending_corrections.add(task)
+        task.add_done_callback(_pending_corrections.discard)
 
 
 async def on_partial(partial: PartialTranscript):
@@ -99,6 +101,12 @@ async def on_partial(partial: PartialTranscript):
         "text": partial.text,          # 空字串 = 清除這位說話者的暫定文字
         "timestamp": partial.timestamp,
     })
+
+
+# 進行中的 AI 校正：停止錄音時等它們完成，匯出的才是校正後的文字
+# （同時保留 task 參考，避免 asyncio 只持有弱參考時被回收）
+_pending_corrections: set = set()
+CORRECTION_WAIT_ON_STOP_SEC = 15.0   # 每段校正本身最多 10 秒（llm.CORRECTION_TIMEOUT_SEC）
 
 
 async def _async_correct_transcript(seg_id: int, meeting_id: str, original_text: str):
@@ -421,6 +429,13 @@ async def _stop_local_recording() -> dict:
 
     if audio_pipeline:
         await audio_pipeline.stop(drain=True)  # 先轉錄完最後一段語音再停止
+
+    # AI 校正開啟時：等進行中的校正完成，停止後立刻匯出的才是校正後的文字
+    if _pending_corrections:
+        done, pending = await asyncio.wait(set(_pending_corrections), timeout=CORRECTION_WAIT_ON_STOP_SEC)
+        if pending:
+            logger.warning(f"{len(pending)} correction(s) still running after {CORRECTION_WAIT_ON_STOP_SEC:.0f}s; "
+                           f"export may contain uncorrected text.")
 
     # 更新會議狀態
     empty = False
