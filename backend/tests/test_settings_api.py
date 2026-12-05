@@ -247,3 +247,19 @@ def test_api_key_can_be_cleared(isolated):
     d = client.get("/api/settings").json()
     assert d["llm_api_key_set"] is False and d["llm_api_key"] == ""
     assert "test-key-1234567890" not in env_file.read_text(encoding="utf-8")  # pragma: allowlist secret
+
+
+def test_env_write_is_atomic(isolated, monkeypatch):
+    """.env 先寫暫存檔再取代：寫入失敗時原本的設定完整保留，也不留下暫存檔以外的半成品"""
+    client, env_file = isolated
+    client.put("/api/settings", json={"llm_model": "model-a"})
+    before = env_file.read_text(encoding="utf-8")
+    assert "LLM_MODEL=model-a" in before
+    assert not env_file.with_name(".env.tmp").exists()
+
+    def boom(src, dst):
+        raise OSError("disk full")
+    monkeypatch.setattr(settings_api.os, "replace", boom)
+    with pytest.raises(OSError):
+        settings_api._write_env({**settings_api._read_env(), "LLM_MODEL": "model-b"})
+    assert env_file.read_text(encoding="utf-8") == before

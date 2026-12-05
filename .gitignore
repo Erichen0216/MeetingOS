@@ -2,6 +2,9 @@
 # 含 LLM_API_KEY 等金鑰；範本請改 backend/.env.example
 .env
 backend/.env
+# 設定寫入時的暫存檔（同樣含金鑰）；範本 .env.example 仍要進版控
+.env.*
+!.env.example
 
 # ── Runtime data（會議內容、資料庫、向量庫、錄音錄影）──
 backend/data/

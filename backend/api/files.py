@@ -6,6 +6,7 @@
   backend/data/transcripts/  (逐字稿 .txt/.json)
 """
 
+import mimetypes
 import os
 import logging
 from pathlib import Path
@@ -50,23 +51,53 @@ def _file_in(base: Path, filename: str) -> Path:
     return path
 
 
-def _save_unique(base: Path, filename: str, content: bytes) -> Path:
-    """存成 base/filename；同名已存在時改用 名稱_1、名稱_2…（以原始名稱加序號）。
+def _open_unique(base: Path, filename: str):
+    """以獨佔模式建立 base/filename；同名已存在時改用 名稱_1、名稱_2…（以原始名稱加序號）。
+    回傳 (路徑, 已開啟的檔案)。
 
     原本用 stem.rstrip(f"_{n}") 去掉上一個序號，但 rstrip 去掉的是「字元」而不是字尾：
     report2020 的結尾 0 會被吃掉，存成 report202_1。
-    以獨佔模式建立檔案，兩個同名上傳同時進來也不會互相覆蓋。
+    獨佔建立：兩個同名上傳同時進來也不會互相覆蓋。
     """
     stem, ext = Path(filename).stem, Path(filename).suffix
     counter = 0
     while True:
         dest = base / (filename if counter == 0 else f"{stem}_{counter}{ext}")
         try:
-            with dest.open("xb") as f:
-                f.write(content)
-            return dest
+            return dest, dest.open("xb")
         except FileExistsError:
             counter += 1
+
+
+def _save_unique(base: Path, filename: str, content: bytes) -> Path:
+    dest, f = _open_unique(base, filename)
+    with f:
+        f.write(content)
+    return dest
+
+
+UPLOAD_CHUNK = 1024 * 1024
+
+
+async def _save_upload(base: Path, filename: str, file: UploadFile) -> tuple:
+    """分段寫入上傳檔案，回傳 (路徑, 位元組數)。原本整個檔案先讀進記憶體（長時間錄影可達數 GB）；
+    寫到一半失敗時刪除不完整的檔案"""
+    dest, f = _open_unique(base, filename)
+    size = 0
+    try:
+        with f:
+            while chunk := await file.read(UPLOAD_CHUNK):
+                f.write(chunk)
+                size += len(chunk)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    return dest, size
+
+
+def _media_type(path: Path, fallback: str) -> str:
+    """依副檔名決定播放用的 MIME（原本錄影一律 video/webm、錄音一律 audio/wav，mp4 / mp3 等會被誤判）"""
+    return mimetypes.guess_type(path.name)[0] or fallback
 
 
 def _default_filename(ext: str) -> str:
@@ -94,15 +125,14 @@ async def upload_video(
         safe_name = _default_filename(ext)
 
     # 儲存（同名時加序號，不覆蓋）
-    content = await file.read()
-    dest = _save_unique(RECORDINGS_DIR, safe_name, content)
-    size_mb = len(content) / (1024 * 1024)
+    dest, size = await _save_upload(RECORDINGS_DIR, safe_name, file)
+    size_mb = size / (1024 * 1024)
     logger.info(f"Video saved: {dest.name} ({size_mb:.1f} MB)")
 
     return {
         "status": "ok",
         "filename": dest.name,
-        "size_bytes": len(content),
+        "size_bytes": size,
         "path": f"/api/files/video/{dest.name}",
     }
 
@@ -124,15 +154,14 @@ async def upload_audio(
     else:
         safe_name = _default_filename(ext)
 
-    content = await file.read()
-    dest = _save_unique(AUDIO_DIR, safe_name, content)
-    size_mb = len(content) / (1024 * 1024)
+    dest, size = await _save_upload(AUDIO_DIR, safe_name, file)
+    size_mb = size / (1024 * 1024)
     logger.info(f"Audio saved: {dest.name} ({size_mb:.1f} MB)")
 
     return {
         "status": "ok",
         "filename": dest.name,
-        "size_bytes": len(content),
+        "size_bytes": size,
         "path": f"/api/files/audio/{dest.name}",
     }
 
@@ -188,7 +217,7 @@ async def get_video(filename: str):
     path = _file_in(RECORDINGS_DIR, filename)
     if not path.exists() or not path.is_file():
         raise HTTPException(404, "檔案不存在")
-    return FileResponse(path, media_type="video/webm", filename=path.name)
+    return FileResponse(path, media_type=_media_type(path, "video/webm"), filename=path.name)
 
 
 @router.get("/audio/{filename}")
@@ -197,7 +226,7 @@ async def get_audio(filename: str):
     path = _file_in(AUDIO_DIR, filename)
     if not path.exists() or not path.is_file():
         raise HTTPException(404, "檔案不存在")
-    return FileResponse(path, media_type="audio/wav", filename=path.name)
+    return FileResponse(path, media_type=_media_type(path, "audio/wav"), filename=path.name)
 
 
 @router.delete("/video/{filename}")
