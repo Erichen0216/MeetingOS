@@ -1,0 +1,104 @@
+"""
+錄音中關閉視窗 / 程式當機後的收尾
+
+- 啟動時把卡在「錄音中 / 暫停」的會議改為完成（原本永遠停在錄音中）
+- 關閉視窗時若還在錄音，先停止錄音（原本最後一段語音遺失）
+
+資料庫為 conftest.py 設定的暫存資料庫，不碰使用者真正的資料。
+"""
+
+import io
+import json
+from datetime import datetime, timedelta
+
+import pytest
+
+from backend.db.database import get_session, init_db
+from backend.db.models import Meeting, TranscriptSegment
+from backend.services import recording
+
+
+@pytest.fixture
+def db():
+    init_db()
+    s = get_session()
+    s.query(TranscriptSegment).delete()
+    s.query(Meeting).delete()
+    s.commit()
+    yield s
+    s.close()
+
+
+def _meeting(db, mid, status, started=None, stopped=None, duration=0.0, seg_ts=()):
+    db.add(Meeting(id=mid, title=mid, status=status, started_at=started, stopped_at=stopped, duration_sec=duration))
+    for i, ts in enumerate(seg_ts):
+        db.add(TranscriptSegment(meeting_id=mid, speaker_id="mic", speaker_name="我", text=f"第 {i} 句", timestamp=ts))
+    db.commit()
+
+
+def test_recover_unfinished_meetings(db):
+    t0 = datetime(2026, 12, 5, 10, 0, 0)
+    _meeting(db, "rec", "recording", started=t0, seg_ts=[0.0, 12.5, 61.2])
+    _meeting(db, "paused", "paused", started=t0)                       # 沒有任何逐字稿
+    _meeting(db, "done", "completed", started=t0, stopped=t0 + timedelta(seconds=30), duration=30.0, seg_ts=[5.0])
+
+    assert recording.recover_unfinished_meetings() == 2
+
+    db.expire_all()
+    rec, paused, done = (db.get(Meeting, m) for m in ("rec", "paused", "done"))
+    assert rec.status == "completed" and rec.duration_sec == 61.2
+    assert rec.stopped_at == t0 + timedelta(seconds=61.2)
+    assert paused.status == "completed" and paused.stopped_at == t0
+    assert (done.status, done.duration_sec, done.stopped_at) == ("completed", 30.0, t0 + timedelta(seconds=30))
+    assert recording.recover_unfinished_meetings() == 0                # 再執行一次不會重複處理
+
+
+# ── app.py：關閉視窗時停止錄音 ──────────────────────
+
+class _Resp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.close()
+
+
+@pytest.fixture
+def fake_http(monkeypatch):
+    import app
+    calls, state = [], {"recording_state": "recording", "fail": False}
+
+    def urlopen(req, timeout=None):
+        url = req if isinstance(req, str) else req.full_url
+        method = "GET" if isinstance(req, str) else req.get_method()
+        calls.append((method, url.split("/", 3)[-1], timeout))
+        if state["fail"]:
+            raise ConnectionRefusedError()
+        if url.endswith("/api/status"):
+            return _Resp(json.dumps({"recording_state": state["recording_state"]}).encode())
+        return _Resp(json.dumps({"ok": True, "meeting_id": "m1"}).encode())
+
+    monkeypatch.setattr(app.urllib.request, "urlopen", urlopen)
+    return app, calls, state
+
+
+@pytest.mark.parametrize("rec_state", ["recording", "paused"])
+def test_window_close_stops_recording(fake_http, rec_state):
+    app, calls, state = fake_http
+    state["recording_state"] = rec_state
+    app.stop_recording_on_exit(8000)
+    assert [(m, u) for m, u, _ in calls] == [("GET", "api/status"), ("POST", "api/local-recording/stop")]
+    assert calls[1][2] >= 60          # 要等最後一段轉錄完，不能太快逾時
+
+
+def test_window_close_when_idle_does_nothing(fake_http):
+    app, calls, state = fake_http
+    state["recording_state"] = "idle"
+    app.stop_recording_on_exit(8000)
+    assert [m for m, _, _ in calls] == ["GET"]
+
+
+def test_window_close_server_unreachable_does_not_raise(fake_http):
+    app, calls, state = fake_http
+    state["fail"] = True
+    app.stop_recording_on_exit(8000)       # 不丟例外，程式照常結束（下次啟動再收尾）

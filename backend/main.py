@@ -58,6 +58,8 @@ async def lifespan(app: FastAPI):
     # 初始化 DB
     init_db()
     logger.info("Database initialized.")
+    # 上次當機 / 被強制結束時沒有收尾的會議（永遠停在「錄音中」）
+    recording_service.recover_unfinished_meetings()
 
     # 初始化 Audio Pipeline
     recording_service.init_pipeline()
