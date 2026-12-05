@@ -187,6 +187,16 @@ def share_detection_encoding(model) -> None:
     model.detect_language = detect_language
 
 
+def clean_transcript_text(text: str, continues: bool = False) -> str:
+    """轉錄結果的後處理（即時錄音與檔案轉錄共用）：一律繁體中文 + 全形標點
+    （Whisper 即使有 initial_prompt 仍會輸出簡體）；強行切開的半句去掉結尾補上的「。」"""
+    text = to_traditional_transcript(text.strip())
+    if continues and text.endswith("。") and len(text) > 1:
+        # 原本結尾被補上「。」，句子在中間被斷開；下一段接著說
+        text = text[:-1]
+    return text.strip()
+
+
 class WhisperTranscriber:
     """
     faster-whisper 封裝。
@@ -679,11 +689,7 @@ class AudioPipeline:
             logger.warning(f"Slow transcription: {inference_ms / 1000:.1f}s for {len(audio) / 16000:.1f}s of audio "
                            f"(text kept; consider a faster speech recognition mode)")
 
-        # 輸出一律繁體中文 + 全形標點（Whisper 即使有 initial_prompt 仍會輸出簡體）
-        text = to_traditional_transcript(text.strip())
-        if continues and text.endswith("。") and len(text) > 1:
-            # 強行切開的半句：原本結尾被補上「。」，句子在中間被斷開；下一段接著說
-            text = text[:-1]
+        text = clean_transcript_text(text, continues)
 
         # 喇叭回音：麥克風收到的系統音訊（系統那句已先轉錄，見 echo_filter.py）
         end = timestamp + len(audio) / 16000

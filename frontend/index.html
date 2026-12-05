@@ -387,6 +387,19 @@
   .seg-text { font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
   /* 暫定文字（還在說的這一句；說完後由正式文字取代） */
   .seg.partial .seg-text, .sub-line.partial .sub-text { opacity: 0.6; font-style: italic; }
+  /* 檔案轉逐字稿的進度列 */
+  #ftBar {
+    position: fixed; left: 16px; bottom: 16px; z-index: 9600; max-width: 460px;   /* 高於「📁 檔案管理」（9500），低於設定視窗與提示訊息 */
+    background: var(--bg-700); border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 12px; box-shadow: 0 8px 30px rgba(0,0,0,0.4); font-size: 12px; color: var(--text-primary);
+  }
+  #ftBar .ft-row { display: flex; align-items: center; gap: 8px; }
+  #ftBar .ft-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ftBar .ft-sub { color: var(--text-muted); font-size: 11px; margin-top: 4px; }
+  #ftBar .ft-track { height: 4px; background: var(--bg-500); border-radius: 2px; margin-top: 6px; overflow: hidden; }
+  #ftBar .ft-fill { height: 100%; width: 0; background: var(--accent); transition: width 0.3s; }
+  #ftBar button { background: none; border: 1px solid var(--border); border-radius: 6px; color: var(--text-primary); font-size: 11px; padding: 2px 8px; cursor: pointer; flex-shrink: 0; }
+  #ftBar button.ft-primary { border-color: var(--accent); color: var(--accent); }
   /* 編輯逐字稿：滑過一段時出現 ✏️ 🗑；雙擊文字也可以編輯 */
   .seg-text { flex: 1; min-width: 0; }
   .seg-actions { display: none; gap: 2px; flex-shrink: 0; align-self: flex-start; }
@@ -1282,6 +1295,8 @@
   <div class="file-browser-box">
     <div class="fb-header">
       <span class="fb-title">📁 檔案管理</span>
+      <button class="fb-action-btn" style="margin-left:auto;margin-right:8px;width:auto;padding:0 10px" title="上傳音檔或影片，並轉成逐字稿" onclick="document.getElementById('ftFileInput').click()">⬆ 上傳並轉逐字稿</button>
+      <input type="file" id="ftFileInput" accept="audio/*,video/*,.m4a,.aac,.opus,.mkv,.flac" style="display:none" onchange="uploadForTranscription(this)">
       <button class="preview-close" onclick="toggleFileBrowser()">✕</button>
     </div>
     <div class="fb-tabs">
@@ -3212,6 +3227,7 @@ function renderFiles() {
           </div>
           <div class="fb-actions">
             ${playBtn}
+            ${(f.type === 'video' || f.type === 'audio') ? `<button class="fb-action-btn" title="轉成逐字稿" data-type="${esc(f.type)}" data-name="${esc(f.name)}" onclick="startFileTranscription(this.dataset.type, this.dataset.name)">📝</button>` : ''}
             <button class="fb-action-btn" data-url="${esc(url)}" data-name="${esc(f.name)}" onclick="downloadFile(this.dataset.url, this.dataset.name)">⬇</button>
             <button class="fb-action-btn delete" data-type="${esc(f.type)}" data-name="${esc(f.name)}" onclick="deleteFile(this.dataset.type, this.dataset.name)">🗑</button>
           </div>
@@ -3221,6 +3237,174 @@ function renderFiles() {
     `;
   }).join('');
 }
+
+// ── 檔案轉逐字稿 ──────────────────────────────
+const FT_VIDEO_EXT = ['.mp4', '.mkv'];
+const FT_AUDIO_EXT = ['.wav', '.webm', '.mp3', '.ogg', '.flac', '.m4a', '.aac', '.opus'];
+let ftPollTimer = null;
+let ftUploading = false;
+
+function ftBar() {
+  let bar = document.getElementById('ftBar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'ftBar';
+    bar.innerHTML = '<div class="ft-row"><span class="ft-text"></span><span class="ft-btns"></span></div>' +
+      '<div class="ft-sub"></div><div class="ft-track"><div class="ft-fill"></div></div>';
+    document.body.appendChild(bar);
+  }
+  return bar;
+}
+
+function closeFtBar() {
+  const bar = document.getElementById('ftBar');
+  if (bar) bar.remove();
+}
+
+function fmtDur(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+}
+
+// 檔案大小上傳：用 XMLHttpRequest 才能顯示上傳進度（長時間錄影可達數 GB）
+function uploadForTranscription(input) {
+  const file = input.files && input.files[0];
+  input.value = '';                          // 同一個檔案可以再選一次
+  if (!file) return;
+  if (ftUploading) { toast('⚠️ 上一個檔案還在上傳', 'error'); return; }
+  const ext = (file.name.match(/\.[^.]+$/) || [''])[0].toLowerCase();
+  const type = FT_VIDEO_EXT.includes(ext) ? 'video' : FT_AUDIO_EXT.includes(ext) ? 'audio' : null;
+  if (!type) { toast('❌ 不支援的格式：' + (ext || '沒有副檔名') + '（支援 ' + FT_AUDIO_EXT.concat(FT_VIDEO_EXT).join(' ') + '）', 'error'); return; }
+
+  const form = new FormData();
+  form.append('file', file, file.name);
+  form.append('filename', file.name.replace(/\.[^.]+$/, ''));
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/files/upload/' + type);
+  const bar = ftBar();
+  const setUpload = (pct) => {
+    bar.querySelector('.ft-text').textContent = '⬆ 上傳中：' + file.name;
+    bar.querySelector('.ft-sub').textContent = pct + '%';
+    bar.querySelector('.ft-fill').style.width = pct + '%';
+    bar.querySelector('.ft-btns').innerHTML = '';
+  };
+  setUpload(0);
+  ftUploading = true;
+  xhr.upload.onprogress = (e) => { if (e.lengthComputable) setUpload(Math.floor(e.loaded / e.total * 100)); };
+  xhr.onload = () => {
+    ftUploading = false;
+    let d = {};
+    try { d = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status !== 200) {
+      closeFtBar();
+      toast('❌ 上傳失敗' + (typeof d.detail === 'string' ? '：' + d.detail : ''), 'error');
+      return;
+    }
+    if (fileBrowserOpen) loadFiles();
+    startFileTranscription(type, d.filename, true);
+  };
+  xhr.onerror = () => { ftUploading = false; closeFtBar(); toast('❌ 上傳失敗：無法連線到後端', 'error'); };
+  xhr.send(form);
+}
+
+async function startFileTranscription(type, filename, afterUpload) {
+  const r = await fetch('/api/file-transcription', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, filename }),
+  }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) {
+    if (!ftPollTimer) closeFtBar();
+    toast('❌ 無法開始轉錄' + (typeof d.detail === 'string' ? '：' + d.detail : '：無法連線到後端') +
+      (afterUpload ? '。檔案已上傳，之後可在「📁 檔案」的錄音 / 錄影分頁按 📝 轉錄' : ''), 'error');
+    return;
+  }
+  toast('📝 開始轉成逐字稿：' + filename, 'success');
+  renderFtStatus(d);
+  pollFileTranscription();
+}
+
+function pollFileTranscription() {
+  if (ftPollTimer) return;
+  ftPollTimer = setInterval(async () => {
+    const r = await fetch('/api/file-transcription').catch(() => null);
+    if (!r || !r.ok) return;                 // 暫時連不上：下次再試
+    const d = await r.json();
+    renderFtStatus(d);
+    if (!['loading', 'decoding', 'transcribing', 'waiting'].includes(d.state)) {
+      clearInterval(ftPollTimer);
+      ftPollTimer = null;
+      onFileTranscriptionEnd(d);
+    }
+  }, 1000);
+}
+
+function renderFtStatus(d) {
+  if (d.state === 'idle') return;
+  const bar = ftBar();
+  const name = d.filename || '';
+  const pct = d.total_sec ? Math.min(100, Math.floor(d.done_sec / d.total_sec * 100)) : 0;
+  const labels = {
+    loading: ['⏳ 載入語音模型：', '第一次使用可能要等數十秒'],
+    decoding: ['⏳ 讀取檔案：', '長的檔案需要一點時間'],
+    transcribing: ['📝 轉錄中 ' + pct + '%：', fmtDur(d.done_sec) + ' / ' + fmtDur(d.total_sec) + '・已完成 ' + (d.segments || 0) + ' 段'],
+    waiting: ['⏸ 暫停轉錄：', '錄音中，停止錄音後會自動繼續（' + pct + '%）'],
+    done: ['✅ 轉錄完成：', (d.segments || 0) + ' 段・' + fmtDur(d.total_sec)],
+    canceled: ['⏹ 已取消：', d.segments ? '已轉好的 ' + d.segments + ' 段已保留在歷史會議（名稱標示「未完成」）' : '沒有保留任何內容'],
+    error: ['❌ 轉錄失敗：', d.error || ''],
+  };
+  const [title, sub] = labels[d.state] || ['', ''];
+  bar.querySelector('.ft-text').textContent = title + name;
+  bar.querySelector('.ft-text').title = name;
+  bar.querySelector('.ft-sub').textContent = sub;
+  bar.querySelector('.ft-fill').style.width = (d.state === 'done' ? 100 : pct) + '%';
+  const btns = bar.querySelector('.ft-btns');
+  const active = ['loading', 'decoding', 'transcribing', 'waiting'].includes(d.state);
+  const key = d.state + '|' + d.meeting_id;
+  if (btns.dataset.key === key) return;      // 每秒更新時不重建按鈕（避免點擊落空）
+  btns.dataset.key = key;
+  btns.innerHTML = '';
+  const addBtn = (label, fn, primary) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (primary) b.className = 'ft-primary';
+    b.onclick = fn;
+    btns.appendChild(b);
+  };
+  if (active) {
+    addBtn('取消', cancelFileTranscription);
+  } else {
+    if (d.meeting_id && (d.state === 'done' || (d.state === 'canceled' && d.segments))) {
+      const mid = d.meeting_id;
+      addBtn('開啟', () => { closeFtBar(); loadMeetingHistory(mid); }, true);
+    }
+    addBtn('✕', closeFtBar);
+  }
+}
+
+async function cancelFileTranscription() {
+  if (!confirm('確定要取消轉錄嗎？\n已轉好的段落會保留在歷史會議。')) return;
+  const r = await fetch('/api/file-transcription', { method: 'DELETE' }).catch(() => null);
+  if (r && r.ok) toast('⏹ 正在取消（目前這一段轉完後停止）');
+}
+
+function onFileTranscriptionEnd(d) {
+  if (d.state === 'done') toast('✅ 轉錄完成：' + d.filename + '（' + d.segments + ' 段），按「開啟」查看', 'success');
+  else if (d.state === 'error') toast('❌ 轉錄失敗：' + (d.error || ''), 'error');
+  refreshMeetingList();
+  if (document.getElementById('historyPanel')) renderHistoryList();
+}
+
+// 重新整理頁面後接著顯示進行中的轉錄
+document.addEventListener('DOMContentLoaded', async () => {
+  const r = await fetch('/api/file-transcription').catch(() => null);
+  if (!r || !r.ok) return;
+  const d = await r.json();
+  if (['loading', 'decoding', 'transcribing', 'waiting'].includes(d.state)) {
+    renderFtStatus(d);
+    pollFileTranscription();
+  }
+});
 
 // ── Inline Player ──────────────────────────────
 

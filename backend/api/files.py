@@ -31,7 +31,7 @@ TRANSCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
 
 # 允許的副檔名
 ALLOWED_VIDEO_EXT = {".webm", ".mp4", ".mkv"}
-ALLOWED_AUDIO_EXT = {".wav", ".webm", ".mp3", ".ogg", ".flac"}
+ALLOWED_AUDIO_EXT = {".wav", ".webm", ".mp3", ".ogg", ".flac", ".m4a", ".aac", ".opus"}
 ALLOWED_TRANSCRIPT_EXT = {".txt", ".json"}
 
 
@@ -95,9 +95,19 @@ async def _save_upload(base: Path, filename: str, file: UploadFile) -> tuple:
     return dest, size
 
 
+def _reject_if_transcribing(file_type: str, filename: str):
+    from backend.services import file_transcription
+    if file_transcription.active_file() == (file_type, filename):
+        raise HTTPException(409, "這個檔案正在轉成逐字稿，請等它完成或取消後再刪除")
+
+
+# 系統登錄檔的對應不一定是瀏覽器能播放的類型（Windows 上 .aac 是 audio/vnd.dlna.adts）
+_MIME_OVERRIDES = {".m4a": "audio/mp4", ".aac": "audio/aac", ".opus": "audio/ogg"}
+
+
 def _media_type(path: Path, fallback: str) -> str:
     """依副檔名決定播放用的 MIME（原本錄影一律 video/webm、錄音一律 audio/wav，mp4 / mp3 等會被誤判）"""
-    return mimetypes.guess_type(path.name)[0] or fallback
+    return _MIME_OVERRIDES.get(path.suffix.lower()) or mimetypes.guess_type(path.name)[0] or fallback
 
 
 def _default_filename(ext: str) -> str:
@@ -232,6 +242,7 @@ async def get_audio(filename: str):
 @router.delete("/video/{filename}")
 async def delete_video(filename: str):
     """刪除錄影檔案"""
+    _reject_if_transcribing("video", filename)
     path = _file_in(RECORDINGS_DIR, filename)
     if not path.is_file():
         raise HTTPException(404, "檔案不存在")
@@ -243,6 +254,7 @@ async def delete_video(filename: str):
 @router.delete("/audio/{filename}")
 async def delete_audio(filename: str):
     """刪除錄音檔案"""
+    _reject_if_transcribing("audio", filename)
     path = _file_in(AUDIO_DIR, filename)
     if not path.is_file():
         raise HTTPException(404, "檔案不存在")

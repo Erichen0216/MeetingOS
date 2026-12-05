@@ -82,8 +82,11 @@ async def delete_meeting(meeting_id: str):
     """刪除會議與它的逐字稿、檢索索引（匯出的檔案在「檔案」中另外管理）。錄音中的那一場不能刪"""
     from backend.services import recording as recording_service
     from backend.core.rag import delete_meeting_index
+    from backend.services import file_transcription
     if meeting_id == recording_service.current_meeting_id:
         raise HTTPException(status_code=409, detail="這場會議正在錄音，請先停止錄音")
+    if meeting_id == file_transcription.active_meeting_id():
+        raise HTTPException(status_code=409, detail="這場會議正在由檔案轉成逐字稿，請等它完成或取消後再刪除")
     if not await run_in_threadpool(_delete_meeting_rows, meeting_id):
         raise HTTPException(status_code=404, detail="找不到這場會議")
     try:

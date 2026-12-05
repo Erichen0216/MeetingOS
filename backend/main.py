@@ -31,6 +31,8 @@ from backend.api import settings as settings_api
 from backend.api import chat as chat_api
 from backend.api import system as system_api
 from backend.api import recording as recording_api
+from backend.api import file_transcription as file_transcription_api
+from backend.services import file_transcription as file_transcription_service
 
 # ── Logging ──────────────────────────
 
@@ -68,6 +70,7 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Shutting down...")
+    file_transcription_service.shutdown()
     await recording_service.shutdown_pipeline()
 
 
@@ -101,6 +104,7 @@ app.include_router(settings_api.router)
 app.include_router(chat_api.router)
 app.include_router(system_api.router)
 app.include_router(recording_api.router)
+app.include_router(file_transcription_api.router)
 
 
 # ── 前端 UI ─────────────────────────

@@ -203,7 +203,8 @@ def recover_unfinished_meetings() -> int:
     from sqlalchemy import func
     session = get_session()
     try:
-        stale = session.query(Meeting).filter(Meeting.status.in_(["recording", "paused"])).all()
+        # processing：檔案轉錄途中程式被關閉（見 file_transcription.py）
+        stale = session.query(Meeting).filter(Meeting.status.in_(["recording", "paused", "processing"])).all()
         for meeting in stale:
             last_ts = (session.query(func.max(TranscriptSegment.timestamp))
                        .filter(TranscriptSegment.meeting_id == meeting.id).scalar())
@@ -238,6 +239,21 @@ async def shutdown_pipeline():
 
 # ── 錄音控制 ──────────────────────────
 
+def prepare_transcriber(fresh) -> None:
+    """（背景執行緒）套用最新的語音辨識設定並載入模型；即時錄音與檔案轉錄共用。
+
+    apply_settings 要等轉錄鎖（上一場可能還在轉錄最後一段），不能在事件迴圈裡呼叫。
+    人聲偵測模型（切段用）首次載入約 3 秒；先載好，第一句才不會延遲。
+    """
+    from backend.core.segmenter import warmup_vad
+    audio_pipeline.settings.whisper_initial_prompt = fresh.whisper_initial_prompt
+    audio_pipeline.settings.whisper_language = fresh.whisper_language
+    transcriber = audio_pipeline.transcriber
+    transcriber.apply_settings(fresh.whisper_model, fresh.whisper_device, fresh.whisper_compute_type)
+    transcriber.load()
+    warmup_vad()
+
+
 # 開始 / 停止互斥：
 # - 防止「載入模型中」時重複按開始，建立兩場會議
 # - 停止時要等最後一段語音轉錄完（數秒），期間若又按開始，新的一場必須等上一場收尾完成
@@ -264,21 +280,9 @@ async def _start_local_recording(body: dict = None) -> dict:
     # 專有名詞提示在設定面板修改後，下次開始錄音即生效（不必重啟）
     # 語言、語音辨識模式（模型 / 裝置 / 精度）同樣下次開始錄音即生效：設定變了就重新載入模型
     fresh = load_settings()
-    audio_pipeline.settings.whisper_initial_prompt = fresh.whisper_initial_prompt
-    audio_pipeline.settings.whisper_language = fresh.whisper_language
-    transcriber = audio_pipeline.transcriber
-
-    def apply_and_load():
-        # 背景執行緒：apply_settings 要等轉錄鎖（上一場可能還在轉錄最後一段），不能卡住事件迴圈
-        transcriber.apply_settings(fresh.whisper_model, fresh.whisper_device, fresh.whisper_compute_type)
-        transcriber.load()
-
     loop = asyncio.get_event_loop()
     try:
-        await loop.run_in_executor(None, apply_and_load)
-        # 人聲偵測模型（切段用）首次載入約 3 秒；先載好，第一句才不會延遲
-        from backend.core.segmenter import warmup_vad
-        await loop.run_in_executor(None, warmup_vad)
+        await loop.run_in_executor(None, prepare_transcriber, fresh)
     except Exception as e:
         logger.error(f"Failed to load Whisper model: {e}")
         return {"error": "語音模型載入失敗，請確認設定中的 Whisper 模型與運算裝置（詳細原因見後端 log）", "ok": False}
