@@ -119,11 +119,14 @@ async def _async_correct_transcript(seg_id: int, meeting_id: str, original_text:
         segment = None
         try:
             segment = session.query(TranscriptSegment).filter_by(id=seg_id).first()
-            if segment:
+            # 校正期間使用者已經手動改過（或刪除）這段：以使用者的版本為準，不覆寫
+            if segment and segment.text == original_text:
                 segment.text = corrected_text
                 session.commit()
                 session.refresh(segment)
                 session.expunge(segment)
+            else:
+                segment = None
         except Exception as e:
             logger.error(f"Failed to save corrected text: {e}")
             session.rollback()
@@ -131,9 +134,11 @@ async def _async_correct_transcript(seg_id: int, meeting_id: str, original_text:
         finally:
             session.close()
 
+        if segment is None:
+            return
+
         # 以修正後文字覆寫 RAG 索引（同一個 seg id upsert），讓檢索與 DB 一致
-        if segment is not None:
-            asyncio.create_task(_index_segment_async(segment))
+        asyncio.create_task(_index_segment_async(segment))
 
         # Broadcast correction
         await transcript_api.broadcast_transcript({
@@ -156,6 +161,23 @@ async def _index_segment_async(segment: TranscriptSegment):
         await asyncio.get_running_loop().run_in_executor(_rag_executor, index_segment, segment)
     except Exception as e:
         logger.warning(f"RAG index error (non-fatal): {e}")
+
+
+async def reindex_edited_segments(segments: list):
+    """使用者編輯過的段落重新索引（與錄音中的索引共用同一個執行緒，維持先後順序）"""
+    from backend.core import rag
+    try:
+        await asyncio.get_running_loop().run_in_executor(_rag_executor, rag.reindex_segments, segments)
+    except Exception as e:
+        logger.warning(f"RAG reindex of edited segments failed (non-fatal): {e}")
+
+
+async def delete_segment_index_async(segment_id: int):
+    from backend.core import rag
+    try:
+        await asyncio.get_running_loop().run_in_executor(_rag_executor, rag.delete_segment_index, segment_id)
+    except Exception as e:
+        logger.warning(f"RAG index delete failed (non-fatal): {e}")
 
 
 def on_local_audio_chunk(track: str, audio, speaker_name: str, start_ago: float = 0.0, forced: bool = False):

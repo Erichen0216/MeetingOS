@@ -387,6 +387,23 @@
   .seg-text { font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
   /* 暫定文字（還在說的這一句；說完後由正式文字取代） */
   .seg.partial .seg-text, .sub-line.partial .sub-text { opacity: 0.6; font-style: italic; }
+  /* 編輯逐字稿：滑過一段時出現 ✏️ 🗑；雙擊文字也可以編輯 */
+  .seg-text { flex: 1; min-width: 0; }
+  .seg-actions { display: none; gap: 2px; flex-shrink: 0; align-self: flex-start; }
+  .seg[data-id]:not(.partial):not(.editing):hover .seg-actions { display: flex; }
+  .seg-actions button { background: none; border: none; cursor: pointer; font-size: 11px; padding: 0 3px; opacity: 0.7; }
+  .seg-actions button:hover { opacity: 1; }
+  .seg.editing .seg-speaker, .seg.editing .seg-text { display: none; }
+  .seg-editor { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .seg-editor input[type=text], .seg-editor textarea {
+    background: var(--bg-600); border: 1px solid var(--border); border-radius: 6px; color: var(--text-primary);
+    font: inherit; font-size: 12px; padding: 4px 6px; width: 100%; box-sizing: border-box; resize: vertical;
+  }
+  .seg-editor .seg-ed-row { display: flex; gap: 8px; align-items: center; font-size: 11px; color: var(--text-muted); flex-wrap: wrap; }
+  .seg-editor .seg-ed-row input[type=text] { flex: 1; min-width: 80px; }
+  .seg-editor button { background: var(--bg-500); border: 1px solid var(--border); border-radius: 6px; color: var(--text-primary); font-size: 11px; padding: 2px 10px; cursor: pointer; }
+  .seg-editor button[data-ed=save] { border-color: var(--accent); color: var(--accent); }
+  .seg-editor button:disabled { opacity: 0.5; cursor: default; }
 
   /* Source selector (F5a) */
   .source-list { display: flex; flex-direction: column; gap: 6px; }
@@ -1350,7 +1367,7 @@ function handleWSMessage(data) {
     case 'transcript':
       if (data.segment.speaker_id != null) removePartials(data.segment.speaker_id);
       addSubtitleLine(data.segment);
-      addTranscriptSegment(data.segment);
+      addTranscriptSegment(data.segment, data.meeting_id);
       break;
     case 'transcript_partial':
       showPartial(data);
@@ -1449,7 +1466,7 @@ function addSubtitleLine(segment) {
   }
 }
 
-function addTranscriptSegment(segment) {
+function addTranscriptSegment(segment, meetingId) {
   const area = document.getElementById('transcriptArea');
   const now = new Date();
   const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
@@ -1457,13 +1474,20 @@ function addTranscriptSegment(segment) {
   const seg = document.createElement('div');
   seg.className = 'seg';
   seg.dataset.id = segment.id;
+  seg.dataset.meeting = meetingId || currentMeetingId || '';
   seg.innerHTML = `
     <span class="seg-time">${timeStr}</span>
     <span class="seg-speaker">${esc(segment.speaker_name)}</span>
     <span class="seg-text">${esc(segment.text)}</span>
+    ${SEG_ACTIONS_HTML}
   `;
   area.insertBefore(seg, area.querySelector('.partial'));        // 暫定文字固定在最下方
-  area.scrollTop = area.scrollHeight;
+  autoScrollTranscript(area);
+}
+
+// 正在編輯某一段時不自動捲到底，否則錄音中新的段落進來會把編輯框捲出畫面
+function autoScrollTranscript(area) {
+  if (!area.querySelector('.seg-editor')) area.scrollTop = area.scrollHeight;
 }
 
 // ── 暫定文字（邊說邊出字）──────────────────────
@@ -1513,7 +1537,7 @@ function showPartial(data) {
     area.appendChild(seg);
   }
   seg.querySelector('.seg-text').textContent = data.text;
-  area.scrollTop = area.scrollHeight;
+  autoScrollTranscript(area);
 }
 
 function updateSubtitleLine(id, newText) {
@@ -1531,8 +1555,15 @@ function updateSubtitleLine(id, newText) {
 function updateTranscriptSegment(id, newText) {
   const segs = document.querySelectorAll(`.seg[data-id="${id}"]`);
   segs.forEach(seg => {
+    const ed = seg.querySelector('.seg-editor');
+    if (ed) {
+      const ta = ed.querySelector('textarea');
+      if (ta.value === ed.dataset.origText) ta.value = newText;
+      ed.dataset.origText = newText;
+    }
     const textSpan = seg.querySelector('.seg-text');
     if (textSpan) {
+      textSpan.dataset.raw = newText;          // 顯示時加了 ✨，編輯時要用原文
       textSpan.textContent = newText + ' ✨';
       textSpan.style.color = 'var(--accent)';
       setTimeout(() => textSpan.style.color = '', 1500);
@@ -1979,6 +2010,7 @@ async function autoExportMeeting(meetingId) {
         '<div style="margin-top:8px;display:flex;gap:8px">' +
         '<a href="/api/meetings/' + encodeURIComponent(meetingId) + '/download/' + encodeURIComponent(d.txt_name) + '" target="_blank" style="color:var(--accent);text-decoration:none;padding:4px 10px;border:1px solid var(--accent);border-radius:6px;font-size:11px">📝 下載逐字稿</a>' +
         '<a href="/api/meetings/' + encodeURIComponent(meetingId) + '/download/' + encodeURIComponent(d.json_name) + '" target="_blank" style="color:var(--accent2);text-decoration:none;padding:4px 10px;border:1px solid var(--accent2);border-radius:6px;font-size:11px">📊 下載 JSON</a>' +
+        '<button data-mid="' + esc(meetingId) + '" onclick="autoExportMeeting(this.dataset.mid)" title="修改逐字稿後，以目前的內容重新匯出" style="background:none;color:var(--text-muted);padding:4px 10px;border:1px solid var(--border);border-radius:6px;font-size:11px;cursor:pointer">🔄 重新匯出</button>' +
         '</div></div>';
       area.appendChild(dlBubble);
       area.scrollTop = area.scrollHeight;
@@ -1989,6 +2021,127 @@ async function autoExportMeeting(meetingId) {
     toast('⚠️ 匯出錯誤：' + e.message, 'error');
   }
 }
+
+// ── 編輯逐字稿 ─────────────────────
+const SEG_ACTIONS_HTML = '<span class="seg-actions"><button data-act="edit" title="修改這段">✏️</button><button data-act="delete" title="刪除這段">🗑</button></span>';
+
+function segRawText(segEl) {
+  const t = segEl.querySelector('.seg-text');
+  return t.dataset.raw !== undefined ? t.dataset.raw : t.textContent;
+}
+
+function editSegment(segEl) {
+  if (!segEl || !segEl.dataset.id || segEl.classList.contains('partial') || segEl.querySelector('.seg-editor')) return;
+  if (!segEl.dataset.meeting) { toast('❌ 找不到這段所屬的會議，請重新開啟會議後再修改', 'error'); return; }
+  const speaker = segEl.querySelector('.seg-speaker').textContent;
+  const text = segRawText(segEl);
+  const ed = document.createElement('div');
+  ed.className = 'seg-editor';
+  ed.dataset.origText = text;
+  ed.dataset.origSpeaker = speaker;
+  ed.innerHTML =
+    '<div class="seg-ed-row">說話者 <input type="text" class="seg-ed-speaker" maxlength="50">' +
+    '<label title="這場會議中所有叫這個名字的段落一起改"><input type="checkbox" class="seg-ed-all"> 同名的全部改</label></div>' +
+    '<textarea rows="3" maxlength="5000"></textarea>' +
+    '<div class="seg-ed-row"><button data-ed="save">儲存</button><button data-ed="cancel">取消</button>' +
+    '<span>Enter 儲存・Shift+Enter 換行・Esc 取消</span></div>';
+  ed.querySelector('.seg-ed-speaker').value = speaker;
+  const ta = ed.querySelector('textarea');
+  ta.value = text;
+  segEl.classList.add('editing');
+  segEl.querySelector('.seg-actions').before(ed);
+  ed.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;          // 中文輸入法選字中的 Enter 不是送出
+    if (e.key === 'Escape') { e.preventDefault(); closeSegmentEditor(segEl); }
+    else if (e.key === 'Enter' && !e.shiftKey && e.target.tagName !== 'BUTTON') { e.preventDefault(); saveSegmentEdit(segEl); }
+  });
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  ed.scrollIntoView({ block: 'nearest' });       // 逐字稿區域不高，確保儲存 / 取消按鈕看得到
+}
+
+function closeSegmentEditor(segEl) {
+  const ed = segEl.querySelector('.seg-editor');
+  if (ed) ed.remove();
+  segEl.classList.remove('editing');
+}
+
+async function saveSegmentEdit(segEl) {
+  const ed = segEl.querySelector('.seg-editor');
+  if (!ed || ed.dataset.saving) return;
+  const text = ed.querySelector('textarea').value.trim();
+  const speaker = ed.querySelector('.seg-ed-speaker').value.replace(/\s+/g, ' ').trim();
+  const renameAll = ed.querySelector('.seg-ed-all').checked;
+  if (!text) { toast('❌ 內容不能空白；要移除這段請按 🗑', 'error'); return; }
+  if (!speaker) { toast('❌ 說話者不能空白', 'error'); return; }
+  const body = {};
+  if (text !== ed.dataset.origText) body.text = text;
+  if (speaker !== ed.dataset.origSpeaker) { body.speaker_name = speaker; body.rename_all = renameAll; }
+  if (!Object.keys(body).length) { closeSegmentEditor(segEl); return; }
+
+  ed.dataset.saving = '1';
+  ed.querySelectorAll('button').forEach(b => b.disabled = true);
+  const r = await fetch('/api/meetings/' + encodeURIComponent(segEl.dataset.meeting) + '/segments/' + encodeURIComponent(segEl.dataset.id), {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }).catch(() => null);
+  if (!r || !r.ok) {
+    const d = r ? await r.json().catch(() => ({})) : {};
+    toast('❌ 儲存失敗' + (typeof d.detail === 'string' ? '：' + d.detail : (r ? '' : '：無法連線到後端')), 'error');
+    delete ed.dataset.saving;
+    ed.querySelectorAll('button').forEach(b => b.disabled = false);
+    return;
+  }
+  const d = await r.json();
+  closeSegmentEditor(segEl);
+  d.segments.forEach(applySegmentUpdate);
+  toast('✅ 已儲存' + (d.segments.length > 1 ? '（' + d.segments.length + ' 段）' : ''), 'success');
+}
+
+// 把後端回傳的段落內容套用到逐字稿與字幕（同一段可能同時出現在兩處）
+function applySegmentUpdate(s) {
+  document.querySelectorAll('.seg[data-id="' + s.id + '"]').forEach(el => {
+    el.querySelector('.seg-speaker').textContent = s.speaker_name;
+    const t = el.querySelector('.seg-text');
+    delete t.dataset.raw;
+    t.textContent = s.text;
+  });
+  document.querySelectorAll('.sub-line[data-id="' + s.id + '"]').forEach(el => {
+    el.querySelector('.sub-speaker').textContent = s.speaker_name;
+    el.querySelector('.sub-text').textContent = s.text;
+  });
+}
+
+async function deleteSegment(segEl) {
+  const text = segRawText(segEl);
+  if (!confirm('確定要刪除這段逐字稿嗎？\n\n「' + (text.length > 60 ? text.slice(0, 60) + '…' : text) + '」')) return;
+  const id = segEl.dataset.id;
+  const r = await fetch('/api/meetings/' + encodeURIComponent(segEl.dataset.meeting) + '/segments/' + encodeURIComponent(id), { method: 'DELETE' }).catch(() => null);
+  if (!r || !r.ok) {
+    const d = r ? await r.json().catch(() => ({})) : {};
+    toast('❌ 刪除失敗' + (typeof d.detail === 'string' ? '：' + d.detail : ''), 'error');
+    return;
+  }
+  document.querySelectorAll('.seg[data-id="' + id + '"], .sub-line[data-id="' + id + '"]').forEach(el => el.remove());
+  toast('🗑 已刪除這段', 'success');
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const area = document.getElementById('transcriptArea');
+  area.addEventListener('click', e => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const segEl = btn.closest('.seg');
+    if (!segEl) return;
+    if (btn.dataset.act === 'edit') editSegment(segEl);
+    else if (btn.dataset.act === 'delete') deleteSegment(segEl);
+    else if (btn.dataset.ed === 'save') saveSegmentEdit(segEl);
+    else if (btn.dataset.ed === 'cancel') closeSegmentEditor(segEl);
+  });
+  area.addEventListener('dblclick', e => {
+    const t = e.target.closest('.seg-text');
+    if (t) editSegment(t.closest('.seg'));
+  });
+});
 
 // ── 歷史會議回放 ─────────────────────
 async function loadMeetingHistory(meetingId) {
@@ -2015,15 +2168,19 @@ async function loadMeetingHistory(meetingId) {
     // 載入轉錄到左側面板
     const area = document.getElementById('transcriptArea');
     area.innerHTML = '<div style="text-align:center;color:var(--accent);font-size:11px;padding:8px;border-bottom:1px solid var(--border)">📂 回放：' +
-      esc(meeting.title || meeting.channel_name || '未命名會議') + '</div>';
+      esc(meeting.title || meeting.channel_name || '未命名會議') +
+      '<button data-mid="' + esc(meetingId) + '" onclick="autoExportMeeting(this.dataset.mid)" title="以目前的逐字稿（含編輯過的內容）重新匯出" style="margin-left:8px;background:none;border:1px solid var(--accent);border-radius:6px;color:var(--accent);font-size:10px;padding:1px 6px;cursor:pointer">📄 匯出</button>' +
+      '<div style="color:var(--text-muted);font-size:10px;margin-top:2px">滑過段落按 ✏️ 或雙擊文字可以修改</div></div>';
 
     td.segments.forEach(seg => {
       const time = seg.time_display || new Date(seg.timestamp * 1000).toISOString().substr(11, 8);
       const div = document.createElement('div');
       div.className = 'seg';
+      div.dataset.id = seg.id;
+      div.dataset.meeting = meetingId;
       div.innerHTML = '<span class="seg-time">' + esc(time) + '</span>' +
         '<span class="seg-speaker">' + esc(seg.speaker_name) + '</span>' +
-        '<span class="seg-text">' + esc(seg.text) + '</span>';
+        '<span class="seg-text">' + esc(seg.text) + '</span>' + SEG_ACTIONS_HTML;
       area.appendChild(div);
     });
 

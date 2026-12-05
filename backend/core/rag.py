@@ -103,16 +103,39 @@ def index_segment(segment: TranscriptSegment):
     )
 
 
+def _collection_for_delete():
+    """刪除不需要 embedding：尚未載入模型時直接取 collection（實測 0.1 秒），
+    不必為了刪除載入約 20 秒的模型。尚未建立任何索引時回傳 None"""
+    if _collection is not None:
+        return _collection
+    try:
+        return _get_client().get_collection(COLLECTION_NAME)
+    except Exception:
+        return None
+
+
 def delete_meeting_index(meeting_id: str) -> None:
-    """刪除一場會議的檢索索引。刪除不需要 embedding：尚未載入模型時直接取 collection
-    （實測 0.1 秒），不必為了刪除載入約 20 秒的模型"""
-    col = _collection
-    if col is None:
-        try:
-            col = _get_client().get_collection(COLLECTION_NAME)
-        except Exception:
-            return          # 尚未建立任何索引
-    col.delete(where={"meeting_id": meeting_id})
+    """刪除一場會議的檢索索引"""
+    col = _collection_for_delete()
+    if col is not None:
+        col.delete(where={"meeting_id": meeting_id})
+
+
+def delete_segment_index(segment_id: int) -> None:
+    """刪除一個段落的檢索索引"""
+    col = _collection_for_delete()
+    if col is not None:
+        col.delete(ids=[_segment_id(segment_id)])
+
+
+def reindex_segments(segments) -> None:
+    """使用者編輯過的段落：以新內容覆寫索引；改到太短（不會被索引）的，刪除舊的索引，
+    否則問答仍會搜到改之前的文字"""
+    for seg in segments:
+        if not seg.text or len(seg.text.strip()) < 2:
+            delete_segment_index(seg.id)
+        else:
+            index_segment(seg)
 
 
 def index_meeting(meeting_id: str) -> int:

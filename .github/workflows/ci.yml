@@ -72,7 +72,7 @@ jobs:
               pytest backend/tests/test_security.py -v --tb=short --cov=backend.core.safe_path --cov=backend.api.origin_guard --cov-report=html
               ;;
             api)
-              pytest backend/tests/test_settings_api.py backend/tests/test_chat_api.py backend/tests/test_recording_recovery.py -v --tb=short --cov=backend.api --cov-report=html
+              pytest backend/tests/test_settings_api.py backend/tests/test_chat_api.py backend/tests/test_recording_recovery.py backend/tests/test_transcript_edit.py -v --tb=short --cov=backend.api --cov-report=html
               ;;
           esac
 

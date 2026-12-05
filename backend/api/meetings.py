@@ -2,6 +2,7 @@
 會議 API — CRUD
 """
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, HTTPException, Query
@@ -102,6 +103,107 @@ def _delete_meeting_rows(meeting_id: str) -> bool:
             return False
         session.query(TranscriptSegment).filter(TranscriptSegment.meeting_id == meeting_id).delete()
         session.delete(meeting)
+        session.commit()
+        return True
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+class SegmentUpdate(BaseModel):
+    text: Optional[str] = Field(None, max_length=5000)
+    speaker_name: Optional[str] = Field(None, max_length=50)
+    # 說話者改名時，同一場會議中同名的段落一起改（例如把「對方」全部改成真正的名字）
+    rename_all: bool = False
+
+
+# 背景索引工作的參考：asyncio 只持有弱參考，沒有存起來的 task 可能被回收
+_background_tasks: set = set()
+
+
+def _in_background(coro):
+    task = asyncio.get_running_loop().create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+@router.patch("/{meeting_id}/segments/{segment_id}")
+async def update_segment(meeting_id: str, segment_id: int, body: SegmentUpdate):
+    """編輯逐字稿的一段：改文字、改說話者。回傳所有被修改的段落"""
+    from backend.services import recording as recording_service
+    text = body.text.strip() if body.text is not None else None
+    speaker = " ".join(body.speaker_name.split()) if body.speaker_name is not None else None
+    if text is not None and not text:
+        raise HTTPException(status_code=422, detail="內容不能空白；要移除這段請用刪除")
+    if speaker is not None and not speaker:
+        raise HTTPException(status_code=422, detail="說話者不能空白")
+    if text is None and speaker is None:
+        raise HTTPException(status_code=422, detail="沒有要修改的內容")
+    changed = await run_in_threadpool(_update_segment_rows, meeting_id, segment_id, text, speaker, body.rename_all)
+    if changed is None:
+        raise HTTPException(status_code=404, detail="找不到這段逐字稿")
+    # 檢索索引在背景更新：第一次索引要載入模型（約 20 秒），不讓使用者等
+    if changed:
+        _in_background(recording_service.reindex_edited_segments(changed))
+    return {"status": "ok", "segments": [s.to_dict() for s in changed]}
+
+
+def _update_segment_rows(meeting_id, segment_id, text, speaker, rename_all):
+    from backend.db.models import TranscriptSegment
+    from backend.db.database import get_session
+    session = get_session()
+    try:
+        seg = session.get(TranscriptSegment, segment_id)
+        if not seg or seg.meeting_id != meeting_id:
+            return None
+        targets = [seg]
+        if speaker is not None and rename_all:
+            targets = (session.query(TranscriptSegment)
+                       .filter(TranscriptSegment.meeting_id == meeting_id,
+                               TranscriptSegment.speaker_name == seg.speaker_name)
+                       .order_by(TranscriptSegment.timestamp).all())
+        changed = []
+        for t in targets:
+            before = (t.text, t.speaker_name)
+            if t.id == segment_id and text is not None:
+                t.text = text
+            if speaker is not None:
+                t.speaker_name = speaker
+            if (t.text, t.speaker_name) != before:
+                changed.append(t)
+        session.commit()
+        for t in changed:
+            session.refresh(t)
+            session.expunge(t)       # 脫離 session，交給背景索引執行緒唯讀使用
+        return changed
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+@router.delete("/{meeting_id}/segments/{segment_id}")
+async def delete_segment(meeting_id: str, segment_id: int):
+    """刪除逐字稿的一段（例如辨識錯誤產生的雜訊文字）"""
+    from backend.services import recording as recording_service
+    if not await run_in_threadpool(_delete_segment_row, meeting_id, segment_id):
+        raise HTTPException(status_code=404, detail="找不到這段逐字稿")
+    _in_background(recording_service.delete_segment_index_async(segment_id))
+    return {"status": "ok", "deleted": segment_id}
+
+
+def _delete_segment_row(meeting_id, segment_id) -> bool:
+    from backend.db.models import TranscriptSegment
+    from backend.db.database import get_session
+    session = get_session()
+    try:
+        seg = session.get(TranscriptSegment, segment_id)
+        if not seg or seg.meeting_id != meeting_id:
+            return False
+        session.delete(seg)
         session.commit()
         return True
     except Exception:
