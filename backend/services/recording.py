@@ -278,7 +278,17 @@ async def _start_local_recording(body: dict = None) -> dict:
 
     # 啟動本機錄音
     fresh_settings = load_settings()
-    local_audio = LocalAudioCapture(on_chunk=on_local_audio_chunk, on_partial=on_local_audio_partial)
+    def on_device_error(track: str):
+        # 讀取執行緒呼叫：排回事件迴圈廣播，讓畫面提示（原本只寫 log，畫面仍顯示錄音中）
+        label = "麥克風" if track == "mic" else "系統音訊"
+        asyncio.run_coroutine_threadsafe(transcript_api.broadcast_transcript({
+            "type": "device_error",
+            "track": track,
+            "message": f"{label}收音中斷（裝置可能被拔除或停用）",
+        }), loop)
+
+    local_audio = LocalAudioCapture(on_chunk=on_local_audio_chunk, on_partial=on_local_audio_partial,
+                                    on_device_error=on_device_error)
 
     # 處理前端傳來的參數（如果是 -1 或 None 就使用設定檔的預設值）
     mic_idx = body.get("mic_index")

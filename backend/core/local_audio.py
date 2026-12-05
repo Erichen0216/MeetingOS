@@ -66,7 +66,8 @@ class LocalAudioCapture:
     PARTIAL_MIN_SEC = 1.0       # 這句至少說了多久才送暫定片段（太短辨識不出內容）
 
     def __init__(self, on_chunk: Optional[Callable] = None,
-                 on_partial: Optional[Callable] = None):
+                 on_partial: Optional[Callable] = None,
+                 on_device_error: Optional[Callable] = None):
         """
         on_chunk(track: str, audio: np.ndarray, speaker_name: str, start_ago: float)
           track: "mic" 或 "system"
@@ -75,9 +76,12 @@ class LocalAudioCapture:
           start_ago: 這句開頭距離現在幾秒（換算會議時間戳記用）
         on_partial(track, audio, speaker_name, start_ago)：參數同上，audio 是還沒說完的
           這一句（到目前為止）。只用來顯示暫定文字，這句說完後仍會以 on_chunk 送出。
+        on_device_error(track)：錄音中這一軌的裝置讀取失敗（拔除、停用、驅動錯誤），
+          讀取執行緒已結束。原本只寫 log，畫面仍顯示錄音中、實際已收不到聲音。
         """
         self.on_chunk = on_chunk
         self.on_partial = on_partial
+        self.on_device_error = on_device_error
         self._last_partial = {"mic": 0.0, "system": 0.0}   # 受 _seg_lock 保護
         settings = load_settings()
         self.silence_threshold = settings.silence_threshold_sec
@@ -411,6 +415,7 @@ class LocalAudioCapture:
             except Exception as e:
                 if self._running:
                     logger.warning(f"Mic read error: {e}")
+                    self._report_device_error("mic")
                 break
         logger.info("Mic read thread ended.")
 
@@ -439,8 +444,16 @@ class LocalAudioCapture:
             except Exception as e:
                 if self._running:
                     logger.warning(f"Loopback read error: {e}")
+                    self._report_device_error("system")
                 break
         logger.info("Loopback read thread ended.")
+
+    def _report_device_error(self, track: str):
+        if self.on_device_error:
+            try:
+                self.on_device_error(track)
+            except Exception as e:
+                logger.error(f"Device error callback failed: {e}")
 
     def _segment_loop(self):
         """定期把新收到的音訊交給 segmenter；偵測到「說完並停頓」就送出一句"""
