@@ -409,3 +409,38 @@ def test_invalid_max_chunk_does_not_hang(max_chunk_sec):
 def test_invalid_silence_falls_back(silence_sec):
     seg = SpeechSegmenter(silence_sec, 10.0, vad_fn=fake_vad)
     assert seg.silence == int(1.5 * RATE)
+
+
+class _BrokenStream:
+    """裝置被拔除：讀取時丟出例外（PyAudio 實際為 OSError: Unanticipated host error）"""
+    def get_read_available(self):
+        return 4096
+
+    def read(self, n, exception_on_overflow=False):
+        raise OSError("Unanticipated host error")
+
+
+@pytest.mark.parametrize("track, reader, attr", [
+    ("mic", "_read_mic", "_mic_stream"),
+    ("system", "_read_loopback", "_loopback_stream"),
+])
+def test_device_error_is_reported(track, reader, attr):
+    """錄音中裝置讀取失敗：通知上層（畫面提示），原本只寫 log、畫面仍顯示錄音中"""
+    import backend.core.local_audio as la
+    errors = []
+    cap = la.LocalAudioCapture(on_device_error=errors.append)
+    setattr(cap, attr, _BrokenStream())
+    cap._running = True
+    getattr(cap, reader)()                     # 讀取迴圈遇到例外後結束
+    assert errors == [track]
+
+
+def test_device_error_after_stop_is_not_reported():
+    """停止錄音時關閉串流造成的讀取錯誤不算裝置故障"""
+    import backend.core.local_audio as la
+    errors = []
+    cap = la.LocalAudioCapture(on_device_error=errors.append)
+    cap._mic_stream = _BrokenStream()
+    cap._running = False
+    cap._read_mic()
+    assert errors == []

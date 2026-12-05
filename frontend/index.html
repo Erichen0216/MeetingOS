@@ -1377,6 +1377,13 @@ function handleWSMessage(data) {
     case 'sources_update':
       refreshSources();
       break;
+    case 'device_error':
+      // 錄音中裝置被拔除 / 停用：這一軌已收不到聲音（另一軌仍繼續錄）
+      if (recording) {
+        toast('⚠️ ' + data.message + '，請停止後重新開始錄音', 'error');
+        document.getElementById('recStatusText').textContent = '⚠️ ' + data.message;
+      }
+      break;
   }
 }
 
