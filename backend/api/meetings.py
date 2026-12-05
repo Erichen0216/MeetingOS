@@ -2,8 +2,14 @@
 會議 API — CRUD
 """
 
+import logging
+
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 from typing import Optional
+
+logger = logging.getLogger("meetingos.meetings")
 
 router = APIRouter(prefix="/api/meetings", tags=["meetings"])
 
@@ -42,6 +48,65 @@ def get_meeting(meeting_id: str):
         if not meeting:
             raise HTTPException(status_code=404, detail="找不到這場會議")
         return meeting.to_dict()
+    finally:
+        session.close()
+
+
+class MeetingUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+
+
+@router.patch("/{meeting_id}")
+def rename_meeting(meeting_id: str, body: MeetingUpdate):
+    """改會議名稱"""
+    from backend.db.models import Meeting
+    from backend.db.database import get_session
+    title = " ".join(body.title.split())
+    if not title:
+        raise HTTPException(status_code=422, detail="名稱不能空白")
+    session = get_session()
+    try:
+        meeting = session.get(Meeting, meeting_id)
+        if not meeting:
+            raise HTTPException(status_code=404, detail="找不到這場會議")
+        meeting.title = title
+        session.commit()
+        return meeting.to_dict()
+    finally:
+        session.close()
+
+
+@router.delete("/{meeting_id}")
+async def delete_meeting(meeting_id: str):
+    """刪除會議與它的逐字稿、檢索索引（匯出的檔案在「檔案」中另外管理）。錄音中的那一場不能刪"""
+    from backend.services import recording as recording_service
+    from backend.core.rag import delete_meeting_index
+    if meeting_id == recording_service.current_meeting_id:
+        raise HTTPException(status_code=409, detail="這場會議正在錄音，請先停止錄音")
+    if not await run_in_threadpool(_delete_meeting_rows, meeting_id):
+        raise HTTPException(status_code=404, detail="找不到這場會議")
+    try:
+        await run_in_threadpool(delete_meeting_index, meeting_id)
+    except Exception as e:
+        logger.warning(f"Failed to delete search index of meeting {meeting_id}: {e}")
+    return {"status": "ok", "deleted": meeting_id}
+
+
+def _delete_meeting_rows(meeting_id: str) -> bool:
+    from backend.db.models import Meeting, TranscriptSegment
+    from backend.db.database import get_session
+    session = get_session()
+    try:
+        meeting = session.get(Meeting, meeting_id)
+        if not meeting:
+            return False
+        session.query(TranscriptSegment).filter(TranscriptSegment.meeting_id == meeting_id).delete()
+        session.delete(meeting)
+        session.commit()
+        return True
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()
 

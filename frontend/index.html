@@ -2066,7 +2066,10 @@ async function toggleMeetingHistory() {
 
   panel.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0;font-size:15px;color:var(--text-primary)">📂 歷史會議</h3><button onclick="document.getElementById(\'historyPanel\').remove()" style="background:none;border:none;color:var(--text-muted);font-size:18px;cursor:pointer">✕</button></div><div id="historyList" style="color:var(--text-muted);font-size:12px">載入中...</div>';
   document.body.appendChild(panel);
+  await renderHistoryList();
+}
 
+async function renderHistoryList() {
   try {
     // 原本只取預設的最近 20 場，更早的會議在列表中看不到
     const r = await fetch('/api/meetings?limit=1000');
@@ -2082,8 +2085,11 @@ async function toggleMeetingHistory() {
       const title = m.title || m.channel_name || '未命名會議';
       const date = m.started_at ? new Date(m.started_at).toLocaleString('zh-TW') : '未知時間';
       const segs = Number(m.segment_count) || 0;
+      const btn = 'background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-muted);font-size:11px;cursor:pointer;padding:2px 6px;margin-left:4px';
       return '<div data-id="' + esc(m.id) + '" onclick="loadMeetingHistory(this.dataset.id);document.getElementById(\'historyPanel\').remove()" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-bottom:6px;cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor=\'var(--accent)\';this.style.background=\'var(--bg-600)\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.background=\'\'">' +
-        '<div style="font-size:13px;color:var(--text-primary);font-weight:500">' + esc(title) + '</div>' +
+        '<div style="display:flex;align-items:center"><div class="hist-title" style="flex:1;font-size:13px;color:var(--text-primary);font-weight:500">' + esc(title) + '</div>' +
+        '<button title="改名" style="' + btn + '" onclick="event.stopPropagation();renameMeeting(this.closest(\'[data-id]\').dataset.id)">✏️</button>' +
+        '<button title="刪除" style="' + btn + '" onclick="event.stopPropagation();deleteMeeting(this.closest(\'[data-id]\').dataset.id)">🗑</button></div>' +
         '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">' + date + ' · ' + segs + ' 段逐字稿</div>' +
         '</div>';
     }).join('') + (d.total > d.meetings.length
@@ -2092,6 +2098,36 @@ async function toggleMeetingHistory() {
   } catch (e) {
     document.getElementById('historyList').innerHTML = '<div style="color:var(--danger)">載入失敗：' + esc(e.message) + '</div>';
   }
+}
+
+async function renameMeeting(id) {
+  const item = document.querySelector('#historyList [data-id="' + CSS.escape(id) + '"] .hist-title');
+  const name = prompt('會議名稱：', item ? item.textContent : '');
+  if (name === null) return;
+  if (!name.trim()) { toast('❌ 名稱不能空白', 'error'); return; }
+  const r = await fetch('/api/meetings/' + encodeURIComponent(id), {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: name.trim().slice(0, 100) }),
+  }).catch(() => null);
+  if (!r || !r.ok) { toast('❌ 改名失敗', 'error'); return; }
+  toast('✅ 已改名', 'success');
+  renderHistoryList();
+  refreshMeetingList();
+}
+
+async function deleteMeeting(id) {
+  const item = document.querySelector('#historyList [data-id="' + CSS.escape(id) + '"] .hist-title');
+  const name = item ? item.textContent : '這場會議';
+  if (!confirm('確定要刪除「' + name + '」嗎？\n逐字稿會一併刪除且無法復原（已匯出的檔案保留在「📁 檔案」中）。')) return;
+  const r = await fetch('/api/meetings/' + encodeURIComponent(id), { method: 'DELETE' }).catch(() => null);
+  if (!r || !r.ok) {
+    const d = r ? await r.json().catch(() => ({})) : {};
+    toast('❌ 刪除失敗' + (typeof d.detail === 'string' ? '：' + d.detail : ''), 'error');
+    return;
+  }
+  toast('🗑 已刪除：' + name, 'success');
+  if (currentMeetingId === id) currentMeetingId = null;
+  renderHistoryList();
+  refreshMeetingList();
 }
 
 // ── Chat (RAG) ─────────────────────────────────
