@@ -178,3 +178,15 @@ def test_download_name_with_hash(client, upload_dirs):
     assert name == "a#b.wav"
     r = client.get("/api/files/audio/a%23b.wav")
     assert r.status_code == 200 and r.content == b"hash"
+
+
+# ── 前端流程：錄音中開啟歷史會議 ──────────────────────
+
+def test_frontend_history_blocked_while_recording_and_stop_exports_stopped_meeting():
+    """錄音中開啟歷史會議會改掉 currentMeetingId，停止時匯出成舊會議：
+    錄音中擋下；停止後以後端回報的 meeting_id 匯出"""
+    src = "\n".join(_index_html_lines())
+    body = src.split("async function loadMeetingHistory(meetingId) {", 1)[1][:600]
+    assert "if (recording) {" in body and "return;" in body
+    assert "const exportId = stoppedId || meetingId;" in src
+    assert "autoExportMeeting(exportId);" in src
