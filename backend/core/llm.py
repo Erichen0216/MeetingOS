@@ -147,6 +147,12 @@ def generate_llm_summary(text: str) -> Optional[str]:
 
     return _call_llm(provider, api_key, model, prompt, base_url)
 
+def llm_chat_enabled() -> bool:
+    """AI 問答是否已啟用（選了 AI 服務且有金鑰）"""
+    s = load_settings()
+    return s.llm_provider != "extractive" and bool(s.llm_api_key)
+
+
 def chat_with_context(messages: List[Dict[str, str]], context_text: str) -> str:
     """提供背景對話上下文讓 AI 助手回答問題"""
     settings = load_settings()
