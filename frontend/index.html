@@ -2111,6 +2111,7 @@ function getActiveMeetingIds() {
 }
 
 let chatInFlight = false;   // 上一題還在檢索 / 回答中
+const CHAT_HISTORY_MAX = 21;  // 10 輪問答 + 這一問（奇數，切出來的第一則一定是使用者的問題）
 
 async function sendChat() {
   const input = document.getElementById('chatInput');
@@ -2184,7 +2185,8 @@ async function runChat(q, input) {
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ meeting_ids: meetingIds, messages: history, use_rag: true, stream: true })
+      // 只送最近 10 輪（加上這一問）：對話越長，每次送給 AI 的內容越多、越慢也越貴
+      body: JSON.stringify({ meeting_ids: meetingIds, messages: history.slice(-CHAT_HISTORY_MAX), use_rag: true, stream: true })
     });
 
     if (!res.ok) {
@@ -2273,7 +2275,10 @@ async function refreshMeetingList() {
 
 function onMeetingContextChange() {
   const sel = document.getElementById('meetingContextSelect');
-  toast('\ud83d\udcda \u8cc7\u6599\u4f86\u6e90\uff1a' + sel.options[sel.selectedIndex].textContent);
+  // 換了問答範圍（目前會議 / 全部會議 / 某一場）：前面的對話是針對別的內容，開始新的對話
+  const restarted = chatHistory.length > 0;
+  chatHistory = [];
+  toast('📚 資料來源：' + sel.options[sel.selectedIndex].textContent + (restarted ? '（開始新的對話）' : ''));
 }
 
 setTimeout(refreshMeetingList, 2000);

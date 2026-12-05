@@ -308,8 +308,11 @@ def build_rag_context(
     """
     查詢後組裝成 LLM 可用的上下文字串。
     """
-    results = query_segments(query_text, meeting_ids, n_results)
+    return format_rag_context(query_segments(query_text, meeting_ids, n_results))
 
+
+def format_rag_context(results: List[dict]) -> str:
+    """把檢索結果組裝成 LLM 上下文（附會議名稱）"""
     if not results:
         return "（目前沒有相關的會議記錄內容）"
 

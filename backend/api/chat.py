@@ -10,8 +10,8 @@ from fastapi.responses import StreamingResponse
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from pydantic import BaseModel
 
-from backend.core.llm import LLMConfigError, chat_with_context, stream_chat_with_context
-from backend.core.rag import build_rag_context, query_segments, index_meeting, reindex_all, get_stats
+from backend.core.llm import LLMConfigError, chat_with_context, llm_chat_enabled, stream_chat_with_context
+from backend.core.rag import format_rag_context, query_segments, index_meeting, reindex_all, get_stats
 from backend.db.database import get_session
 from backend.db.models import Meeting
 from backend.core.timeutil import iso_utc
@@ -59,10 +59,11 @@ async def chat_endpoint(req: ChatRequest):
 
     # 檢索與 LLM 呼叫都是同步且耗時的工作（第一次會載入 embedding 模型，實測約 20 秒），
     # 一律放到執行緒執行；在事件迴圈裡直接呼叫會讓整個後端（含即時逐字稿推送）停止回應
-    sources = []
+    # 檢索一次：同一份結果給 LLM 上下文（前 20 段）與來源標示（前 5 段）。原本兩者各檢索一次
+    sources, results = [], []
     if req.use_rag:
-        context_text = await run_in_threadpool(build_rag_context, user_query, meeting_ids, 20)
-        raw = await run_in_threadpool(query_segments, user_query, meeting_ids, 5)
+        results = await run_in_threadpool(query_segments, user_query, meeting_ids, 20)
+        context_text = await run_in_threadpool(format_rag_context, results)
         sources = [
             {
                 "speaker": r["speaker_name"],
@@ -71,15 +72,18 @@ async def chat_endpoint(req: ChatRequest):
                 "score": r["score"],
                 "method": r.get("method", "vector"),
             }
-            for r in raw
+            for r in results[:5]
         ]
     else:
         context_text = await run_in_threadpool(_get_full_text, meeting_ids)
 
+    # AI 問答未啟用（預設）：原本只回「請填 API Key」，但相關段落其實已經找到了 → 直接列出
+    fixed_reply = None if llm_chat_enabled() else _local_answer(results, req.use_rag)
+
     # Streaming
     if req.stream:
         return StreamingResponse(
-            _sse_generator(messages, context_text, sources, req.use_rag),
+            _sse_generator(messages, context_text, sources, req.use_rag, fixed_reply),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -89,10 +93,13 @@ async def chat_endpoint(req: ChatRequest):
         )
 
     # 非串流
-    try:
-        ai_reply = await run_in_threadpool(chat_with_context, messages, context_text)
-    except LLMConfigError as e:
-        ai_reply = f"⚠️ {e}"
+    if fixed_reply is not None:
+        ai_reply = fixed_reply
+    else:
+        try:
+            ai_reply = await run_in_threadpool(chat_with_context, messages, context_text)
+        except LLMConfigError as e:
+            ai_reply = f"⚠️ {e}"
     return {
         "reply": ai_reply,
         "sources": sources,
@@ -100,10 +107,35 @@ async def chat_endpoint(req: ChatRequest):
     }
 
 
-async def _sse_generator(messages, context_text, sources, rag_used):
+LOCAL_ANSWER_HINT = "（AI 問答未啟用：在「設定」選擇 AI 服務並填入 API Key 後，可以直接回答問題。）"
+
+
+def _local_answer(results: List[dict], rag_used: bool, n: int = 5) -> str:
+    """AI 問答未啟用時的回答：列出與問題最相關的逐字稿段落"""
+    if not rag_used:
+        return LOCAL_ANSWER_HINT
+    if not results:
+        return LOCAL_ANSWER_HINT + "\n\n找不到與問題相關的會議內容。"
+    lines, seen = [], set()
+    for r in results:
+        if r["text"] in seen:          # 同一句話出現在多場會議：回答中只列一次
+            continue
+        seen.add(r["text"])
+        lines.append(f"• [{r['time_display']}] {r['speaker_name']}：{r['text']}")
+        if len(lines) >= n:
+            break
+    return LOCAL_ANSWER_HINT + "\n\n與問題最相關的段落：\n" + "\n".join(lines)
+
+
+async def _sse_generator(messages, context_text, sources, rag_used, fixed_reply=None):
     """SSE 事件串流 generator"""
     # 先送 sources metadata
     yield f"data: {json.dumps({'type': 'sources', 'sources': sources, 'rag_used': rag_used}, ensure_ascii=False)}\n\n"
+
+    if fixed_reply is not None:
+        yield f"data: {json.dumps({'type': 'chunk', 'content': fixed_reply}, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'type': 'done', 'full_reply': fixed_reply}, ensure_ascii=False)}\n\n"
+        return
 
     # 逐 chunk 送 LLM 回覆
     full_reply = ""
