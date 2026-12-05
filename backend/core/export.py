@@ -24,6 +24,28 @@ TRANSCRIPTS_DIR = DATA_DIR / "transcripts"
 TRANSCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
+# 待辦事項判斷：原本「含 要 / 需要 / 處理… 且含 我 / 你 / 今天…」就算，「重要」「主要」
+# 「今天要介紹自然語言處理」等一般句子都被列為待辦（實測課程錄音大量誤判）。
+# 改為：有動作，且有人負責（請、麻煩、我來、由…負責）或有明確期限（明天、週五、月底…）；問句不算。
+# 單獨的「之前 / 以前」不算期限（「ChatGPT 出來之前」）；「語言處理」的「處理」不算動作。
+_ACTION_VERB = re.compile(
+    r"跟進|確認|聯絡|聯繫|準備|(?<!語言)處理|完成|送出|提交|整理|寄給|寄出|回覆|回報|安排|追蹤|更新|修改|"
+    r"提供|檢查|測試|約時間|約好|交出|交給|補上|寫好|做好|發給|通知")
+_ASSIGNED = re.compile(r"請(?!問)|麻煩|負責|我來|我會|我再|我先|交給|記得|待辦")
+_DEADLINE = re.compile(
+    r"今天內|明天|後天|下週|下周|下禮拜|下星期|[週周][一二三四五六日末]|禮拜[一二三四五六天日]|"
+    r"星期[一二三四五六日天]|月底|月初|截止|\d+\s*[號日點]")
+_NOT_ACTION = re.compile(r"今天要(講|介紹|談|跟大家|分享|上)|[?？]\s*$|嗎[。？?]?\s*$")
+
+
+def _is_action_item(text: str) -> bool:
+    """這句話是不是待辦事項（有動作，且有人負責或有期限；問句、課程開場白不算）"""
+    text = (text or "").strip()
+    if len(text) < 6 or _NOT_ACTION.search(text):
+        return False
+    return bool(_ACTION_VERB.search(text)) and bool(_ASSIGNED.search(text) or _DEADLINE.search(text))
+
+
 def _fmt_time(seconds: float) -> str:
     """秒數 → HH:MM:SS"""
     h = int(seconds // 3600)
@@ -205,22 +227,13 @@ def generate_summary(segments: List[TranscriptSegment], meeting: Meeting) -> str
         lines.append("【關鍵議題】")
         lines.extend(topics)
 
-    # ── 待辦事項（提取含動作的句子）────
-    action_patterns = [
-        r"要|需要|必須|應該|請|麻煩|負責|跟進|確認|聯絡|準備|處理|完成|送出|提交",
-    ]
+    # ── 待辦事項（有人負責或有期限的動作）────
     actions = []
     for seg in segments:
         text = seg.text.strip()
-        if len(text) < 6:
-            continue
-        for pat in action_patterns:
-            if re.search(pat, text) and text not in seen:
-                # 檢查是否像一個行動項目
-                if any(w in text for w in ["我", "你", "他", "她", "下午", "明天", "今天", "之後"]):
-                    actions.append(f"  • {seg.speaker_name}: {text}")
-                    seen.add(text)
-                    break
+        if text not in seen and _is_action_item(text):
+            actions.append(f"  • {seg.speaker_name}: {text}")
+            seen.add(text)
         if len(actions) >= 5:
             break
 

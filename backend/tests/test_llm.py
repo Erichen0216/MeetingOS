@@ -153,3 +153,27 @@ def test_openai_compatible_without_url_is_rejected(base_url):
     from backend.core.llm import LLMConfigError, _resolve_endpoint
     with pytest.raises(LLMConfigError):
         _resolve_endpoint("openai_compatible", "m", base_url)
+
+
+# ── 匯出摘要的待辦事項判斷（不使用 AI 時的內建摘要）──────────────────────
+
+@pytest.mark.parametrize("text", [
+    "我下午可以先聯絡供應商確認一下，今天內給大家回覆。", "請小華在週五前把報告提交出來。",
+    "這部分我來整理，明天寄給大家。", "麻煩你跟進一下客戶那邊。", "由陳雅婷負責確認場地，月底前回報。",
+    "下週三前把簡報更新好。", "我會再跟廠商約時間。",
+])
+def test_action_item_detected(text):
+    from backend.core.export import _is_action_item
+    assert _is_action_item(text)
+
+
+@pytest.mark.parametrize("text", [
+    # 原本「含 要 / 處理… 且含 我 / 今天…」就列為待辦
+    "這個問題很重要，我覺得要再想想。", "我覺得這個方案主要的風險是成本。", "你需要確認嗎？",
+    "今天要介紹的是自然語言處理。", "我們今天要講的是機器學習。", "它需要很多資料才能訓練。",
+    "我不要這樣做。", "這是我之前做的研究。",
+    "當然自然語言處理在 ChatGPT 還沒出來之前，其實是一個算普通的學問。",
+])
+def test_ordinary_sentence_is_not_action_item(text):
+    from backend.core.export import _is_action_item
+    assert not _is_action_item(text)
