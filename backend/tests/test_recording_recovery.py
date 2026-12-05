@@ -102,3 +102,35 @@ def test_window_close_server_unreachable_does_not_raise(fake_http):
     app, calls, state = fake_http
     state["fail"] = True
     app.stop_recording_on_exit(8000)       # 不丟例外，程式照常結束（下次啟動再收尾）
+
+
+# ── 開始錄音到一半出錯 ──────────────────────
+
+def test_start_failure_midway_rolls_back(db, monkeypatch):
+    """收音模組開始時丟出例外：原本回 500 但狀態仍是「錄音中」、也無法再開始；
+    改為回報錯誤、狀態回到 idle、不留下空會議"""
+    import asyncio
+    import backend.core.local_audio as la
+    import backend.core.segmenter as seg
+
+    recording.init_pipeline()
+    t = recording.audio_pipeline.transcriber
+    monkeypatch.setattr(t, "apply_settings", lambda *a, **k: None)
+    monkeypatch.setattr(t, "load", lambda: None)
+    monkeypatch.setattr(seg, "warmup_vad", lambda: None)
+
+    def broken_start(self, **kw):
+        self._running = True                  # 與實際情況相同：已標記執行中才出錯
+        raise ValueError("cannot convert float NaN to integer")
+    monkeypatch.setattr(la.LocalAudioCapture, "start", broken_start)
+
+    async def run():
+        r = await recording.start_local_recording({})
+        return r, recording.recording_state()
+
+    r, state = asyncio.run(run())
+    assert r["ok"] is False and "錄音裝置" in r["error"]
+    assert state == "idle"
+    assert recording.current_meeting_id is None
+    db.expire_all()
+    assert db.query(Meeting).count() == 0
