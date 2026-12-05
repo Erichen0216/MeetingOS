@@ -190,3 +190,11 @@ def test_frontend_history_blocked_while_recording_and_stop_exports_stopped_meeti
     assert "if (recording) {" in body and "return;" in body
     assert "const exportId = stoppedId || meetingId;" in src
     assert "autoExportMeeting(exportId);" in src
+
+
+def test_frontend_start_button_guarded_while_loading():
+    """載入模型期間連按開始：原本送出第二個開始請求，之後跳出「已經在錄音中」錯誤"""
+    src = "\n".join(_index_html_lines())
+    body = src.split("async function startLocalRec() {", 1)[1][:500]
+    assert "if (startingRec || recording) return;" in body
+    assert "recBtn.disabled = true;" in body

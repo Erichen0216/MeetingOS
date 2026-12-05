@@ -1811,7 +1811,24 @@ function toggleRecord() {
 
 // ── 本機錄音裝置選擇 ─────────────────────
 let audioDevices = [];
+let startingRec = false;   // 開始錄音請求進行中（載入模型可能要數十秒）
 async function startLocalRec() {
+  // 載入模型期間再按一次：原本會送出第二個開始請求，等第一個完成後跳出「已經在錄音中」錯誤
+  if (startingRec || recording) return;
+  startingRec = true;
+  const recBtn = document.getElementById('recBtn');
+  recBtn.disabled = true;
+  recBtn.textContent = '⏳ 準備中…';
+  try {
+    await startLocalRecInner();
+  } finally {
+    startingRec = false;
+    recBtn.disabled = false;
+    recBtn.textContent = '⏺ 開始錄製';
+  }
+}
+
+async function startLocalRecInner() {
   // 確保系統已啟動
   if (!systemRunning) {
     systemRunning = true;

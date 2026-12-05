@@ -135,6 +135,24 @@ def test_start_failure_midway_rolls_back(db, monkeypatch):
     db.expire_all()
     assert db.query(Meeting).count() == 0
 
+    # 回滾後可以再開始：裝置恢復正常 → 開始、停止都成功
+    def working_start(self, **kw):
+        self._running = True
+        return {"mic": "FAKE-MIC", "loopback": None}
+    monkeypatch.setattr(la.LocalAudioCapture, "start", working_start)
+
+    async def run_again():
+        r1 = await recording.start_local_recording({})
+        s1 = recording.recording_state()
+        r2 = await recording.stop_local_recording()
+        return r1, s1, r2, recording.recording_state()
+
+    r1, s1, r2, s2 = asyncio.run(run_again())
+    assert r1["ok"] is True and s1 == "recording"
+    assert r2["ok"] is True and r2["meeting_id"] == r1["meeting_id"] and s2 == "idle"
+    db.expire_all()
+    assert db.get(Meeting, r1["meeting_id"]).status == "completed"
+
 
 # ── 會議列表 ──────────────────────
 
