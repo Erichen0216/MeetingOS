@@ -179,3 +179,39 @@ def test_meeting_list_limits(db):
         assert len(d["meetings"]) == 25 and d["total"] == 25
         for q in ["limit=10000000000000000000", "limit=0", "limit=-1", "offset=-1"]:
             assert c.get(f"/api/meetings?{q}").status_code == 422, q
+
+
+def test_stop_waits_for_pending_corrections(db, monkeypatch):
+    """AI 校正開啟時，停止後立刻匯出原本可能拿到校正前的文字：停止要等進行中的校正完成"""
+    import asyncio
+    import backend.core.local_audio as la
+    import backend.core.segmenter as seg
+
+    recording.init_pipeline()
+    t = recording.audio_pipeline.transcriber
+    monkeypatch.setattr(t, "apply_settings", lambda *a, **k: None)
+    monkeypatch.setattr(t, "load", lambda: None)
+    monkeypatch.setattr(seg, "warmup_vad", lambda: None)
+
+    def working_start(self, **kw):
+        self._running = True
+        return {"mic": "FAKE-MIC", "loopback": None}
+    monkeypatch.setattr(la.LocalAudioCapture, "start", working_start)
+
+    async def run():
+        r = await recording.start_local_recording({})
+        db.add(TranscriptSegment(meeting_id=r["meeting_id"], speaker_id="mic", speaker_name="我", text="原文", timestamp=1.0))
+        db.commit()
+        done = []
+
+        async def slow_correction():
+            await asyncio.sleep(0.3)
+            done.append(True)
+        task = asyncio.create_task(slow_correction())
+        recording._pending_corrections.add(task)
+        task.add_done_callback(recording._pending_corrections.discard)
+        await recording.stop_local_recording()
+        return done, len(recording._pending_corrections)
+
+    done, pending = asyncio.run(run())
+    assert done == [True] and pending == 0
