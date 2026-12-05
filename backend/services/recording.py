@@ -470,7 +470,7 @@ async def _stop_local_recording() -> dict:
     current_meeting_id = None
 
     if empty:
-        logger.info(f"Local recording stopped with no transcript; empty meeting {meeting_id} removed.")
+        logger.info(f"Local recording stopped with no segments; empty meeting {meeting_id} removed.")
         return {"ok": True, "meeting_id": None, "empty": True}
     logger.info(f"Local recording stopped. Meeting: {meeting_id}")
     return {"ok": True, "meeting_id": meeting_id}
