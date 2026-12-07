@@ -251,3 +251,45 @@ def test_media_type_follows_extension(client, upload_dirs, kind, name, ext, mime
     fname = _upload(client, kind, name, ext=ext)
     r = client.get(f"/api/files/{kind}/{fname}")
     assert r.status_code == 200 and r.headers["content-type"].startswith(mime)
+
+
+# ── AGY 審查（2026-12-07）──────────────────────
+
+@pytest.mark.parametrize("name, expected", [
+    # 只有副檔名：原本第二個變成 .wav_1（沒有副檔名，列表看不到）
+    (".wav", None),
+    ("note\x00name", "note_name.wav"),          # NUL 原本讓上傳回 500
+    ("a\tb\nc", "a_b_c.wav"),
+    ("CON", "_CON.wav"),                       # Windows 裝置名稱
+    ("報告. ", "報告.wav"),                      # 結尾的點與空白
+    ("x.WAV", "x.WAV"),                        # 副檔名大小寫不同不重複加
+])
+def test_upload_name_is_sanitized(client, upload_dirs, name, expected):
+    got = [_upload(client, "audio", name, data=f"v{i}".encode()) for i in range(2)]
+    for g in got:
+        assert g.lower().endswith(".wav") and "\x00" not in g
+    if expected:
+        assert got[0] == expected
+    assert got[0] != got[1]
+
+
+def test_interrupted_upload_leaves_no_partial_file(tmp_path):
+    """上傳途中連線中斷（asyncio.CancelledError 不是 Exception 的子類別）：不留下不完整的檔案"""
+    import asyncio
+    from backend.api.files import _save_upload
+
+    class Upload:
+        def __init__(self):
+            self.n = 0
+
+        async def read(self, size):
+            self.n += 1
+            if self.n == 1:
+                return b"x" * 10
+            raise asyncio.CancelledError()
+
+    async def run():
+        with pytest.raises(asyncio.CancelledError):
+            await _save_upload(tmp_path, "big.wav", Upload())
+    asyncio.run(run())
+    assert list(tmp_path.iterdir()) == []

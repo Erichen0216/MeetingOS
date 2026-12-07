@@ -602,8 +602,10 @@ class LocalAudioCapture:
                     finished = []
                 if track == "mic":
                     self._release_held_mic(force=True)
-                for audio, ago in finished:
-                    self._emit(track, audio, ago)
+                # 停止 / 暫停時 finish() 內的 poll() 也可能切出「強行截斷」的半句：保留標記
+                for chunk in finished:
+                    audio, ago = chunk
+                    self._emit(track, audio, ago, getattr(chunk, "forced", False))
 
     def _emit(self, track: str, audio: np.ndarray, start_ago: float, forced: bool = False):
         speaker = self._my_name if track == "mic" else "系統音訊"

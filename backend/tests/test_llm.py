@@ -161,6 +161,9 @@ def test_openai_compatible_without_url_is_rejected(base_url):
     "我下午可以先聯絡供應商確認一下，今天內給大家回覆。", "請小華在週五前把報告提交出來。",
     "這部分我來整理，明天寄給大家。", "麻煩你跟進一下客戶那邊。", "由陳雅婷負責確認場地，月底前回報。",
     "下週三前把簡報更新好。", "我會再跟廠商約時間。",
+    # AGY 審查（2026-12-07）指出的漏判
+    "這件事由小明確認一下。", "幫我確認一下進度。", "今天下午把測試報告整理好。", "下班前回覆客戶。",
+    "這週五前完成測試。", "上次說的報告，請明天交給我。",
 ])
 def test_action_item_detected(text):
     from backend.core.export import _is_action_item
@@ -173,7 +176,21 @@ def test_action_item_detected(text):
     "今天要介紹的是自然語言處理。", "我們今天要講的是機器學習。", "它需要很多資料才能訓練。",
     "我不要這樣做。", "這是我之前做的研究。",
     "當然自然語言處理在 ChatGPT 還沒出來之前，其實是一個算普通的學問。",
+    # AGY 審查（2026-12-07）指出的誤判
+    "這部分是交給系統自動判斷的。", "我們上次已經交給廠商處理了。",       # 「交給」同時算動作與負責人
+    "我們需要申請更新測試帳號。", "他邀請我們來介紹如何處理資料。",       # 申請、邀請不是「請」人做事
+    "上週五我們完成了測試。", "我們在 5 號已經完成測試並提交報告了。",    # 過去的日期、已完成
+    "第 1 點是確認需求。", "由於時間關係我們先確認到這裡。",
+    "這是大家的自由，可以自己確認看看。", "理由是測試還沒完成。",
 ])
 def test_ordinary_sentence_is_not_action_item(text):
     from backend.core.export import _is_action_item
     assert not _is_action_item(text)
+
+
+@pytest.mark.parametrize("base_url", ["127.0.0.1:1234/v1", "ftp://x/v1", "http://", "javascript:alert(1)"])
+def test_openai_compatible_bad_url_is_rejected(base_url):
+    """網址格式錯誤（例：少了 http://）：明確告知，不交給 openai 套件丟出無法辨識的例外"""
+    from backend.core.llm import LLMConfigError, _resolve_endpoint
+    with pytest.raises(LLMConfigError, match="http://"):
+        _resolve_endpoint("openai_compatible", "m", base_url)

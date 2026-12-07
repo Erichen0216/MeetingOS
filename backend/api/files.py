@@ -35,12 +35,31 @@ ALLOWED_AUDIO_EXT = {".wav", ".webm", ".mp3", ".ogg", ".flac", ".m4a", ".aac", "
 ALLOWED_TRANSCRIPT_EXT = {".txt", ".json"}
 
 
+_WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
 def _safe_filename(name: str) -> str:
     """清理檔名，移除危險字元"""
     # 保留中文、英數、底線、破折號、點
     import re
-    name = re.sub(r'[<>:"/\\|?*]', '_', name)
-    return name.strip()
+    # 控制字元（含 NUL）原本沒有過濾：開檔時丟出 ValueError，上傳回 500
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', '_', name)
+    name = name.strip().rstrip(". ")          # Windows 會自動去掉檔名結尾的點與空白
+    if name.split(".")[0].upper() in _WIN_RESERVED:
+        name = "_" + name                     # CON、NUL 等是 Windows 的裝置名稱
+    return name
+
+
+def _upload_name(filename: str, ext: str) -> str:
+    """上傳檔名：使用者指定的名稱（清理後）加上副檔名；沒有指定或只有副檔名時用時間戳。
+    只有副檔名（例如「.mp3」）時 pathlib 把整個名稱當成主檔名、沒有副檔名，
+    同名加序號後變成 .mp3_1：列表看不到、播放格式也錯"""
+    name = _safe_filename(filename) if filename.strip() else ""
+    if name and not name.lower().endswith(ext):
+        name += ext
+    if not name or Path(name).suffix.lower() != ext:
+        name = _default_filename(ext)
+    return name
 
 
 def _file_in(base: Path, filename: str) -> Path:
@@ -89,7 +108,9 @@ async def _save_upload(base: Path, filename: str, file: UploadFile) -> tuple:
             while chunk := await file.read(UPLOAD_CHUNK):
                 f.write(chunk)
                 size += len(chunk)
-    except Exception:
+    except BaseException:
+        # 含 asyncio.CancelledError（連線中斷、關閉程式）：它不是 Exception 的子類別，
+        # 原本攔不到，不完整的檔案會留在列表中
         dest.unlink(missing_ok=True)
         raise
     return dest, size
@@ -97,7 +118,9 @@ async def _save_upload(base: Path, filename: str, file: UploadFile) -> tuple:
 
 def _reject_if_transcribing(file_type: str, filename: str):
     from backend.services import file_transcription
-    if file_transcription.active_file() == (file_type, filename):
+    active = file_transcription.active_file()
+    # Windows 檔名不分大小寫：MEETING.WAV 與 meeting.wav 是同一個檔案
+    if active and active[0] == file_type and os.path.normcase(active[1]) == os.path.normcase(filename):
         raise HTTPException(409, "這個檔案正在轉成逐字稿，請等它完成或取消後再刪除")
 
 
@@ -127,12 +150,7 @@ async def upload_video(
         raise HTTPException(400, f"不支援的格式：{ext}")
 
     # 決定檔名
-    if filename.strip():
-        safe_name = _safe_filename(filename.strip())
-        if not safe_name.endswith(ext):
-            safe_name += ext
-    else:
-        safe_name = _default_filename(ext)
+    safe_name = _upload_name(filename, ext)
 
     # 儲存（同名時加序號，不覆蓋）
     dest, size = await _save_upload(RECORDINGS_DIR, safe_name, file)
@@ -157,12 +175,7 @@ async def upload_audio(
     if ext not in ALLOWED_AUDIO_EXT:
         raise HTTPException(400, f"不支援的格式：{ext}")
 
-    if filename.strip():
-        safe_name = _safe_filename(filename.strip())
-        if not safe_name.endswith(ext):
-            safe_name += ext
-    else:
-        safe_name = _default_filename(ext)
+    safe_name = _upload_name(filename, ext)
 
     dest, size = await _save_upload(AUDIO_DIR, safe_name, file)
     size_mb = size / (1024 * 1024)

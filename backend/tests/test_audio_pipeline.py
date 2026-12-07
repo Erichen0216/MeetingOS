@@ -308,3 +308,65 @@ class TestPipelineStopDrain:
             return results
 
         assert asyncio.run(run()) == ["第1段"]
+
+
+# ── 語音模型的載入與使用共用一把鎖（AGY 審查 2026-12-07）──────────────────────
+
+def _fake_transcriber(monkeypatch, load_delay=0.0, transcribe_delay=0.0):
+    import threading
+    import time as _time
+    from types import SimpleNamespace
+    import backend.core.audio_pipeline as ap
+    from backend.config import Settings
+    monkeypatch.setattr(ap, "share_detection_encoding", lambda m: None)
+    t = ap.WhisperTranscriber(Settings())
+    t.settings.whisper_device = "cpu"
+    t.settings.whisper_language = "zh"
+    loads, in_use = [], threading.Event()
+
+    class Model:
+        def transcribe(self, audio, **kw):
+            in_use.set()
+            _time.sleep(transcribe_delay)
+            return [], SimpleNamespace(language="zh")
+
+    def fake_load(name):
+        _time.sleep(load_delay)
+        loads.append(name)
+        t._model, t._model_name, t.device = Model(), name, "cpu"
+    monkeypatch.setattr(t, "_load_openvino", lambda name, dev: False)
+    monkeypatch.setattr(t, "_load_cpu", fake_load)
+    return t, loads, in_use
+
+
+def test_concurrent_load_loads_model_once(monkeypatch):
+    """即時錄音與檔案轉錄同時載入：原本各載一份模型（約 1.6 GB）"""
+    from concurrent.futures import ThreadPoolExecutor
+    t, loads, _ = _fake_transcriber(monkeypatch, load_delay=0.2)
+    with ThreadPoolExecutor(3) as ex:
+        list(ex.map(lambda f: f(), [t.load, t.load, lambda: t.transcribe(np.zeros(1600, dtype=np.float32))]))
+    assert len(loads) == 1
+
+
+def test_switching_model_waits_for_transcription_in_progress(monkeypatch):
+    """檔案轉錄正在使用模型時開始錄音並換了模型設定：換模型要等這段轉完，
+    之後的轉錄自動載入新模型（原本模型可能在使用前被換成 None → AttributeError）"""
+    import threading
+    t, loads, in_use = _fake_transcriber(monkeypatch, transcribe_delay=0.3)
+    t.load()
+    errors = []
+
+    def transcribe_twice():
+        try:
+            for _ in range(2):
+                t.transcribe(np.zeros(1600, dtype=np.float32))
+        except Exception as e:      # noqa: BLE001
+            errors.append(e)
+    th = threading.Thread(target=transcribe_twice)
+    th.start()
+    in_use.wait(2)
+    assert t.apply_settings("small", "cpu", "int8") is True
+    th.join(5)
+    assert errors == []
+    t.transcribe(np.zeros(1600, dtype=np.float32))     # 換模型後第一次使用：自動載入新模型
+    assert t._loaded and loads[-1] == "small"

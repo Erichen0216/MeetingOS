@@ -81,7 +81,6 @@ def rename_meeting(meeting_id: str, body: MeetingUpdate):
 async def delete_meeting(meeting_id: str):
     """刪除會議與它的逐字稿、檢索索引（匯出的檔案在「檔案」中另外管理）。錄音中的那一場不能刪"""
     from backend.services import recording as recording_service
-    from backend.core.rag import delete_meeting_index
     from backend.services import file_transcription
     if meeting_id == recording_service.current_meeting_id:
         raise HTTPException(status_code=409, detail="這場會議正在錄音，請先停止錄音")
@@ -89,10 +88,10 @@ async def delete_meeting(meeting_id: str):
         raise HTTPException(status_code=409, detail="這場會議正在由檔案轉成逐字稿，請等它完成或取消後再刪除")
     if not await run_in_threadpool(_delete_meeting_rows, meeting_id):
         raise HTTPException(status_code=404, detail="找不到這場會議")
-    try:
-        await run_in_threadpool(delete_meeting_index, meeting_id)
-    except Exception as e:
-        logger.warning(f"Failed to delete search index of meeting {meeting_id}: {e}")
+    # 與新增索引排在同一個執行緒（先後順序）：原本在另一個執行緒刪除，排隊中的新增索引
+    # （錄音剛停止、剛編輯、剛轉完檔，第一次索引要先載入模型約 20 秒）會在刪除之後才寫入，
+    # 已刪除的內容永久留在檢索資料中。在背景執行，不讓使用者等模型載入
+    _in_background(recording_service.delete_meeting_index_async(meeting_id))
     return {"status": "ok", "deleted": meeting_id}
 
 

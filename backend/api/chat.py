@@ -100,6 +100,10 @@ async def chat_endpoint(req: ChatRequest):
             ai_reply = await run_in_threadpool(chat_with_context, messages, context_text)
         except LLMConfigError as e:
             ai_reply = f"⚠️ {e}"
+        except Exception as e:
+            # 原本只攔設定錯誤，連線失敗、金鑰錯誤等回 500；與串流模式回同樣的訊息
+            logger.error(f"Chat error: {type(e).__name__}")
+            ai_reply = "⚠️ AI 回覆失敗，請確認設定面板中的 LLM 供應商、API Key、模型名稱與網路連線。"
     return {
         "reply": ai_reply,
         "sources": sources,

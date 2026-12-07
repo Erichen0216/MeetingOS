@@ -263,3 +263,36 @@ def test_env_write_is_atomic(isolated, monkeypatch):
     with pytest.raises(OSError):
         settings_api._write_env({**settings_api._read_env(), "LLM_MODEL": "model-b"})
     assert env_file.read_text(encoding="utf-8") == before
+
+
+def test_failed_env_write_keeps_runtime_settings_and_removes_temp(isolated, monkeypatch):
+    """寫入 .env 失敗：回錯誤、目前程式的設定不變（原本先改環境變數），也不留下含金鑰的暫存檔"""
+    client, env_file = isolated
+    client.put("/api/settings", json={"llm_model": "model-a"})
+
+    def locked(src, dst):
+        raise PermissionError("in use")
+    monkeypatch.setattr(settings_api.os, "replace", locked)
+    monkeypatch.setattr(settings_api.time, "sleep", lambda s: None)
+    r = client.put("/api/settings", json={"llm_model": "model-b", "llm_api_key": "sk-should-not-linger"})
+    assert r.status_code == 500 and "再試一次" in r.json()["detail"]
+    assert settings_api.os.environ.get("LLM_MODEL") == "model-a"
+    assert "LLM_API_KEY" not in settings_api.os.environ
+    assert not env_file.with_name(".env.tmp").exists()
+    assert "model-a" in env_file.read_text(encoding="utf-8")
+
+
+def test_env_replace_retries_while_file_is_busy(isolated, monkeypatch):
+    """Windows：.env 正被讀取時取代會暫時失敗，重試後成功"""
+    client, env_file = isolated
+    real_replace, calls = settings_api.os.replace, []
+
+    def busy_then_ok(src, dst):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError("in use")
+        real_replace(src, dst)
+    monkeypatch.setattr(settings_api.os, "replace", busy_then_ok)
+    monkeypatch.setattr(settings_api.time, "sleep", lambda s: None)
+    assert client.put("/api/settings", json={"llm_model": "model-c"}).status_code == 200
+    assert "LLM_MODEL=model-c" in env_file.read_text(encoding="utf-8") and len(calls) == 3

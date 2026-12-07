@@ -91,6 +91,7 @@ async def start(path: Path, file_type: str) -> dict:
             raise JobError(409, "已經有檔案正在轉錄，請等它完成或取消")
         _job = {"state": "loading", "type": file_type, "filename": path.name, "meeting_id": None,
                 "done_sec": 0.0, "total_sec": None, "segments": 0, "error": None}
+        _cancel.clear()
     try:
         meeting_id = await asyncio.get_running_loop().run_in_executor(None, _create_meeting, path.name)
     except Exception:
@@ -98,14 +99,15 @@ async def start(path: Path, file_type: str) -> dict:
         _update(state="error", error="建立會議記錄失敗，請確認資料庫檔案可寫入")
         raise JobError(500, "建立會議記錄失敗，請確認資料庫檔案可寫入")
     _update(meeting_id=meeting_id)
-    _cancel.clear()
     _task = asyncio.get_running_loop().create_task(_run(path, meeting_id))
     return status()
 
 
 def cancel() -> bool:
     """要求取消；目前這一段轉完後停止。回傳是否有進行中的轉錄"""
-    if active_meeting_id() is None:
+    with _lock:
+        active = _job is not None and _job["state"] in ACTIVE_STATES
+    if not active:
         return False
     _cancel.set()
     return True
@@ -196,6 +198,7 @@ def _transcribe_file(path: Path, meeting_id: str) -> tuple:
     # 每次送入的長度要小於「停頓」設定：一次送太多，多句話會被當成一句（見 SpeechSegmenter.poll）
     block = int(RATE * max(0.1, min(1.0, fresh.silence_threshold_sec / 2)))
     count, pos = 0, 0
+    processed_sec = 0.0          # 已處理完的語句結尾（取消時的時長）
     while pos < total and not _cancel.is_set():
         end = min(pos + block, total)
         segmenter.feed(audio[pos:end])
@@ -209,6 +212,7 @@ def _transcribe_file(path: Path, meeting_id: str) -> tuple:
                 break
             chunk_audio, start_ago = chunk
             start_sec = max(0.0, pos / RATE - start_ago)
+            processed_sec = start_sec + len(chunk_audio) / RATE
             if guard.is_silent(chunk_audio):
                 continue
             t0 = time.time()
@@ -225,8 +229,10 @@ def _transcribe_file(path: Path, meeting_id: str) -> tuple:
                 continue
             _save_segment(meeting_id, text, start_sec, confidence, language)
             count += 1
-        _update(done_sec=round(pos / RATE, 1), segments=count)
-    return count, round(pos / RATE, 1)
+        if not _cancel.is_set():
+            processed_sec = pos / RATE
+        _update(done_sec=round(processed_sec, 1), segments=count)
+    return count, round(processed_sec, 1)
 
 
 def _wait_while_recording(recording_service):
@@ -236,7 +242,8 @@ def _wait_while_recording(recording_service):
     _update(state="waiting")
     while recording_service.current_meeting_id and not _cancel.is_set():
         time.sleep(0.5)
-    _update(state="transcribing")
+    if not _cancel.is_set():      # 取消時不要短暫顯示回「轉錄中」
+        _update(state="transcribing")
 
 
 # ── 資料庫 ──────────────────────────

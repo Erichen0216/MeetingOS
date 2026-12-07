@@ -469,3 +469,19 @@ def test_forced_flag_reaches_on_chunk():
     cap._release_held_mic(force=True)
     cap._emit("system", *Chunk(speech(1.0), 1.0, True), forced=True)
     assert sent == [("mic", True), ("mic", False), ("system", True)]
+
+
+def test_finish_keeps_forced_flag():
+    """停止 / 暫停時 finish() 內的 poll() 切出的強行截斷半句：標記要送到上層（AGY 審查 2026-12-07）"""
+    import backend.core.local_audio as la
+    from backend.core.segmenter import Chunk
+    sent = []
+    cap = la.LocalAudioCapture(on_chunk=lambda track, audio, name, ago, forced=False: sent.append((track, forced)))
+
+    class Seg:
+        def finish(self):
+            return [Chunk(speech(1.0), 2.0, True), Chunk(speech(1.0), 1.0, False)]
+    cap._segmenters = {"system": Seg()}
+    cap._feed = lambda track: None
+    cap._finish_all()
+    assert sent == [("system", True), ("system", False)]

@@ -263,3 +263,52 @@ def test_recover_meeting_left_processing(db):
     assert recording.recover_unfinished_meetings() == 1
     (m,) = _meetings(db)
     assert m.status == "completed" and m.duration_sec == 42.0
+
+
+# ── AGY 審查（2026-12-07）──────────────────────
+
+def test_cancel_while_loading_model(env, db, monkeypatch):
+    """準備階段（載入模型）按取消：原本回「目前沒有正在轉錄」；現在取消，且不留下空會議"""
+    _write_wav(env["audio_dir"] / "a.wav", [(1.0, 1.0)], 3.0)
+    gate = threading.Event()
+    monkeypatch.setattr(recording, "prepare_transcriber", lambda fresh: gate.wait(5))
+    with _client() as c:
+        assert c.post("/api/file-transcription", json={"type": "audio", "filename": "a.wav"}).status_code == 200
+        assert c.get("/api/file-transcription").json()["state"] == "loading"
+        assert c.delete("/api/file-transcription").status_code == 200
+        gate.set()
+        st = _wait_done(c)
+    assert st["state"] == "canceled" and env["fake"].calls == []
+    assert _meetings(db) == []
+
+
+def test_cancel_records_actual_duration(env, db):
+    """取消時的時長 = 實際轉完的位置（原本用已送入切段的位置，可能多算到檔案結尾）"""
+    _write_wav(env["audio_dir"] / "a.wav", [(1.0, 2.0), (6.0, 2.0), (11.0, 2.0)], 30.0)
+    env["fake"].on_call = lambda n: service.cancel() if n == 1 else None
+    with _client() as c:
+        c.post("/api/file-transcription", json={"type": "audio", "filename": "a.wav"})
+        st = _wait_done(c)
+    (m,) = _meetings(db)
+    assert st["state"] == "canceled" and m.duration_sec < 5.0, m.duration_sec
+    assert st["done_sec"] == m.duration_sec
+
+
+def test_delete_protection_ignores_filename_case(env, db, monkeypatch):
+    """Windows 檔名不分大小寫：轉錄中的 a.wav 不能用 A.WAV 刪掉"""
+    import os
+    import backend.api.files as files_api
+    if os.path.normcase("A") != os.path.normcase("a"):
+        pytest.skip("只在檔名不分大小寫的系統（Windows）上檢查")
+    _write_wav(env["audio_dir"] / "a.wav", [(1.0, 1.0), (4.0, 1.0)], 6.0)
+    gate = threading.Event()
+    env["fake"].on_call = lambda n: gate.wait(10)
+    monkeypatch.setattr(files_api, "AUDIO_DIR", env["audio_dir"])
+    with _client() as c:
+        c.post("/api/file-transcription", json={"type": "audio", "filename": "a.wav"})
+        end = time.monotonic() + 5
+        while c.get("/api/file-transcription").json()["state"] != "transcribing" and time.monotonic() < end:
+            time.sleep(0.05)
+        assert c.delete("/api/files/audio/A.WAV").status_code == 409
+        gate.set()
+        _wait_done(c)

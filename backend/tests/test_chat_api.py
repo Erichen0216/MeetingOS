@@ -143,3 +143,16 @@ def test_local_answer_dedupes_same_text():
     r = lambda mid, text: {"meeting_id": mid, "time_display": "00:00:01", "speaker_name": "我", "text": text}
     out = _local_answer([r("m1", "同一句"), r("m2", "同一句"), r("m1", "另一句")], True)
     assert out.count("同一句") == 1 and "另一句" in out
+
+
+def test_non_stream_llm_failure_is_not_500(client, monkeypatch):
+    """非串流問答：AI 服務連線失敗 / 金鑰錯誤原本回 500，改為與串流模式相同的錯誤訊息"""
+    import backend.core.llm as llm
+    os.environ.update({"LLM_PROVIDER": "openai_compatible", "LLM_API_KEY": "sk-test-0000000000",  # pragma: allowlist secret
+                       "LLM_MODEL": "m", "LLM_BASE_URL": "http://127.0.0.1:9/v1"})
+
+    def boom(*a, **k):
+        raise RuntimeError("connection refused")
+    monkeypatch.setattr(llm, "_call_llm_chat", boom)
+    r = client.post("/api/chat", json={"messages": [{"role": "user", "content": "問題"}], "use_rag": False, "stream": False})
+    assert r.status_code == 200 and "AI 回覆失敗" in r.json()["reply"]

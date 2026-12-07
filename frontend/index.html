@@ -1633,7 +1633,7 @@ async function restoreRecordingState() {
   const mid = st.current_meeting_id;
   onMeetingStart({ meeting_id: mid }, true);
   seconds = Math.floor(st.elapsed_sec || 0);
-  document.getElementById('recTimer').textContent = new Date(seconds * 1000).toISOString().substr(11, 8);
+  document.getElementById('recTimer').textContent = fmtClock(seconds);
   if (st.recording_state === 'paused') applyPausedUI(true);
   const tr = await fetch('/api/meetings/' + encodeURIComponent(mid) + '/transcript').catch(() => null);
   if (!tr || !tr.ok || currentMeetingId !== mid) return;
@@ -1941,15 +1941,19 @@ function localTimestamp(d = new Date()) {
 
 // 計時器只能有一個：開始錄製時 WebSocket 的 meeting_start 與 HTTP 回應都會觸發啟動，
 // 若各自 setInterval 會變成兩倍速，且停止時只清得掉其中一個
+function fmtClock(sec) {
+  const h = String(Math.floor(sec / 3600)).padStart(2, '0');
+  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+}
+
 function startTimer() {
   clearInterval(timerInterval);
   timerInterval = setInterval(() => {
     if (!paused) {
       seconds++;
-      const h = String(Math.floor(seconds/3600)).padStart(2,'0');
-      const m = String(Math.floor((seconds%3600)/60)).padStart(2,'0');
-      const s = String(seconds%60).padStart(2,'0');
-      document.getElementById('recTimer').textContent = `${h}:${m}:${s}`;
+      document.getElementById('recTimer').textContent = fmtClock(seconds);
     }
   }, 1000);
 }
@@ -1984,8 +1988,10 @@ async function togglePause() {
   }
 }
 
+let stoppingRec = false;   // 停止請求進行中：後端要轉完最後一段（最多約 1 分鐘）再匯出
 function stopRecord() {
   recording = false; paused = false;
+  stoppingRec = true;
   clearInterval(timerInterval);
   // 若在暫停狀態下停止，重設暫停按鈕，避免下次錄製一開始就顯示「繼續」
   document.getElementById('pauseBtn').textContent = '⏸ 暫停';
@@ -2010,6 +2016,8 @@ function stopRecord() {
       if (d.empty) {
         // 這次沒有錄到任何語音：後端不保留空會議，也沒有東西可匯出
         toast('ℹ️ 這次沒有錄到任何語音，未建立會議記錄');
+        if (currentMeetingId === meetingId) currentMeetingId = null;
+        stoppingRec = false;
         return;
       }
       stoppedId = d.meeting_id || null;
@@ -2018,8 +2026,10 @@ function stopRecord() {
     }
     // 以後端回報實際停止的那一場為準（前端記的 ID 可能被其他操作改掉）
     const exportId = stoppedId || meetingId;
-    if (exportId) {
-      autoExportMeeting(exportId);
+    try {
+      if (exportId) await autoExportMeeting(exportId);
+    } finally {
+      stoppingRec = false;
     }
   })();
 }
@@ -2030,9 +2040,9 @@ async function autoExportMeeting(meetingId) {
     const d = await r.json();
     if (r.ok) {
       toast('📄 已匯出 ' + d.segment_count + ' 段逐字稿', 'success');
-      // 匯出完成前已經開始新的一場：不要把上一場的摘要、下載連結放進新一場的畫面
-      // （檔案可在「📁 檔案」中找到）
-      if (recording) return;
+      // 匯出完成前已經開始新的一場（或正在開始）、或畫面已換成別場會議：
+      // 不要把這一場的摘要、下載連結放進別場的畫面（檔案可在「📁 檔案」中找到）
+      if (recording || startingRec || (currentMeetingId && currentMeetingId !== meetingId)) return;
 
       // 顯示摘要到摘要區
       const summaryEl = document.querySelector('.summary-area');
@@ -2191,6 +2201,11 @@ async function loadMeetingHistory(meetingId) {
     toast('⚠️ 錄音中無法開啟歷史會議，請先停止錄音', 'error');
     return;
   }
+  // 停止後還在轉最後一段與匯出：此時換畫面，上一場最後的段落與摘要會出現在這場的畫面上
+  if (stoppingRec) {
+    toast('⏳ 正在處理上一場的最後語音與匯出，請稍候再開啟', 'error');
+    return;
+  }
   try {
     // 取得會議資訊
     const mr = await fetch('/api/meetings/' + meetingId);
@@ -2322,7 +2337,15 @@ async function deleteMeeting(id) {
     return;
   }
   toast('🗑 已刪除：' + name, 'success');
-  if (currentMeetingId === id) currentMeetingId = null;
+  // 刪掉的是畫面上這場：原本逐字稿仍留在畫面上（修改會失敗），問答範圍也悄悄變成「全部會議」
+  if (currentMeetingId === id || document.querySelector('#transcriptArea .seg[data-meeting="' + CSS.escape(id) + '"]')) {
+    currentMeetingId = null;
+    document.getElementById('transcriptArea').innerHTML =
+      '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">這場會議已刪除</div>';
+    chatHistory = [];
+    document.getElementById('chatArea').innerHTML =
+      '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">會議已刪除，請從「📂 歷史會議」選擇其他會議</div>';
+  }
   renderHistoryList();
   refreshMeetingList();
 }
@@ -2853,6 +2876,8 @@ function showSetupWizard(s) {
       if (!key && !s.llm_api_key_set) return showError('請填入 API 金鑰，或選擇「不使用」。');
       if (!model.value.trim()) return showError('請填入模型名稱。');
       if (p === 'openai_compatible' && !baseUrl.value.trim()) return showError('請填入服務網址。');
+      if (p === 'openai_compatible' && !/^https?:\/\/\S+$/i.test(baseUrl.value.trim()))
+        return showError('服務網址格式不正確，應以 http:// 或 https:// 開頭。');
       if (key) body.llm_api_key = key;          // 留空時不送出，沿用原本的金鑰
       body.llm_model = model.value.trim();
       if (p === 'openai_compatible') body.llm_base_url = baseUrl.value.trim();
@@ -3313,7 +3338,9 @@ function uploadForTranscription(input) {
     bar.querySelector('.ft-text').textContent = '⬆ 上傳中：' + file.name;
     bar.querySelector('.ft-sub').textContent = pct + '%';
     bar.querySelector('.ft-fill').style.width = pct + '%';
-    bar.querySelector('.ft-btns').innerHTML = '';
+    const btns = bar.querySelector('.ft-btns');
+    btns.innerHTML = '';
+    delete btns.dataset.key;     // 否則之後的進度更新以為按鈕還在，不再重建「取消」
   };
   setUpload(0);
   ftUploading = true;
@@ -3415,7 +3442,11 @@ async function cancelFileTranscription() {
 }
 
 function onFileTranscriptionEnd(d) {
-  if (d.state === 'done') toast('✅ 轉錄完成：' + d.filename + '（' + d.segments + ' 段），按「開啟」查看', 'success');
+  if (d.state === 'idle') {
+    // 後端重新啟動等原因沒有轉錄紀錄了：原本進度列永遠卡在畫面上
+    closeFtBar();
+    toast('⚠️ 轉錄狀態已重設（後端可能重新啟動過），已轉好的內容在「📂 歷史會議」', 'error');
+  } else if (d.state === 'done') toast('✅ 轉錄完成：' + d.filename + '（' + d.segments + ' 段），按「開啟」查看', 'success');
   else if (d.state === 'error') toast('❌ 轉錄失敗：' + (d.error || ''), 'error');
   refreshMeetingList();
   if (document.getElementById('historyPanel')) renderHistoryList();

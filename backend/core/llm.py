@@ -116,6 +116,9 @@ def _resolve_endpoint(provider: str, model: str, base_url: str):
     url = (base_url or "").strip()
     if not url:
         raise LLMConfigError("請在設定面板填寫「OpenAI 相容」服務的 Base URL")
+    if not re.match(r"^https?://\S+$", url, re.IGNORECASE):
+        # 例：少了 http://。原本直接交給 openai 套件，丟出無法辨識的例外
+        raise LLMConfigError("「OpenAI 相容」服務的 Base URL 格式不正確，應以 http:// 或 https:// 開頭")
     return url, model
 
 

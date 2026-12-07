@@ -9,6 +9,7 @@
 
 import io
 import json
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -48,7 +49,8 @@ def test_recover_unfinished_meetings(db):
     rec, paused, done = (db.get(Meeting, m) for m in ("rec", "paused", "done"))
     assert rec.status == "completed" and rec.duration_sec == 61.2
     assert rec.stopped_at == t0 + timedelta(seconds=61.2)
-    assert paused.status == "completed" and paused.stopped_at == t0
+    assert paused is None                       # 沒有任何逐字稿：不留下空會議（與正常停止一致）
+    assert recording.recovered_meeting_ids == ["rec"]     # 有逐字稿的才需要重建檢索索引
     assert (done.status, done.duration_sec, done.stopped_at) == ("completed", 30.0, t0 + timedelta(seconds=30))
     assert recording.recover_unfinished_meetings() == 0                # 再執行一次不會重複處理
 
@@ -236,6 +238,10 @@ def test_rename_and_delete_meeting(db, monkeypatch):
 
         assert c.delete("/api/meetings/m1").status_code == 200
         assert c.get("/api/meetings/m1").status_code == 404
+        for _ in range(250):                    # 索引在背景刪除（與新增索引同一個執行緒）
+            if deleted_index:
+                break
+            time.sleep(0.02)
         assert deleted_index == ["m1"]
         assert c.delete("/api/meetings/m1").status_code == 404
     db.expire_all()
@@ -283,3 +289,39 @@ def test_index_html_is_revalidated():
     with TestClient(app) as c:
         r = c.get("/")
         assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+
+
+def test_deleting_meeting_waits_for_queued_indexing(db, monkeypatch):
+    """刪除會議時，排隊中的新增索引（例如錄音剛停止、第一次索引還在載入模型）要先完成，
+    刪除排在後面：原本刪除先做完，排隊的新增索引隨後把已刪除的內容寫回檢索資料"""
+    import threading
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    import backend.core.rag as rag
+    events, gate = [], threading.Event()
+    monkeypatch.setattr(rag, "delete_meeting_index", lambda mid: events.append(("delete", mid)))
+    _meeting(db, "m1", "completed", started=datetime(2026, 12, 1, 9), seg_ts=[1.0])
+    with TestClient(app) as c:
+        def slow_index():                       # 模擬排隊中的新增索引（正在載入模型）
+            gate.wait(5)
+            events.append(("index", "m1"))
+        recording._rag_executor.submit(slow_index)
+        assert c.delete("/api/meetings/m1").status_code == 200     # 不等模型載入就回應
+        gate.set()
+        for _ in range(250):
+            if len(events) == 2:
+                break
+            time.sleep(0.02)
+    assert events == [("index", "m1"), ("delete", "m1")]
+
+
+def test_recovered_meetings_are_reindexed(db, monkeypatch):
+    """當機後收尾的會議在背景重建檢索索引"""
+    import backend.core.rag as rag
+    indexed = []
+    monkeypatch.setattr(rag, "index_meeting", indexed.append)
+    _meeting(db, "rec", "recording", started=datetime(2026, 12, 1, 9), seg_ts=[1.0])
+    recording.recover_unfinished_meetings()
+    recording.index_recovered_meetings(recording.recovered_meeting_ids)
+    recording._rag_executor.submit(lambda: None).result(5)     # 等背景工作完成
+    assert indexed == ["rec"]

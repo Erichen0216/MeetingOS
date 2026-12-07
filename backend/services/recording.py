@@ -118,15 +118,15 @@ async def _async_correct_transcript(seg_id: int, meeting_id: str, original_text:
         session = get_session()
         segment = None
         try:
-            segment = session.query(TranscriptSegment).filter_by(id=seg_id).first()
-            # 校正期間使用者已經手動改過（或刪除）這段：以使用者的版本為準，不覆寫
-            if segment and segment.text == original_text:
-                segment.text = corrected_text
-                session.commit()
-                session.refresh(segment)
+            # 校正期間使用者已經手動改過（或刪除）這段：以使用者的版本為準，不覆寫。
+            # 判斷與寫入在同一句 UPDATE 完成：先讀再寫時，使用者的修改可能剛好在兩者之間存入而被蓋掉
+            updated = (session.query(TranscriptSegment)
+                       .filter(TranscriptSegment.id == seg_id, TranscriptSegment.text == original_text)
+                       .update({TranscriptSegment.text: corrected_text}, synchronize_session=False))
+            session.commit()
+            if updated:
+                segment = session.get(TranscriptSegment, seg_id)
                 session.expunge(segment)
-            else:
-                segment = None
         except Exception as e:
             logger.error(f"Failed to save corrected text: {e}")
             session.rollback()
@@ -172,6 +172,28 @@ async def reindex_edited_segments(segments: list):
         logger.warning(f"RAG reindex of edited segments failed (non-fatal): {e}")
 
 
+async def delete_meeting_index_async(meeting_id: str):
+    from backend.core import rag
+    try:
+        await asyncio.get_running_loop().run_in_executor(_rag_executor, rag.delete_meeting_index, meeting_id)
+    except Exception as e:
+        logger.warning(f"RAG index delete of meeting failed (non-fatal): {e}")
+
+
+def index_recovered_meetings(meeting_ids: list) -> None:
+    """當機後收尾的會議重建檢索索引（背景執行緒）：錄音中排隊、檔案轉錄途中的段落都還沒有索引"""
+    from backend.core import rag
+
+    def run():
+        for mid in meeting_ids:
+            try:
+                rag.index_meeting(mid)
+            except Exception as e:
+                logger.warning(f"RAG index of recovered meeting failed (non-fatal): {e}")
+    if meeting_ids:
+        _rag_executor.submit(run)
+
+
 async def delete_segment_index_async(segment_id: int):
     from backend.core import rag
     try:
@@ -194,6 +216,9 @@ def on_local_audio_partial(track: str, audio, speaker_name: str, start_ago: floa
 
 # ── Pipeline 生命週期 ─────────────────
 
+recovered_meeting_ids: list = []   # 上次收尾、需要重建檢索索引的會議
+
+
 def recover_unfinished_meetings() -> int:
     """啟動時收尾上次沒有正常停止的會議（程式當機、被強制結束、關機）。
 
@@ -205,9 +230,16 @@ def recover_unfinished_meetings() -> int:
     try:
         # processing：檔案轉錄途中程式被關閉（見 file_transcription.py）
         stale = session.query(Meeting).filter(Meeting.status.in_(["recording", "paused", "processing"])).all()
+        global recovered_meeting_ids
+        recovered_meeting_ids = []
         for meeting in stale:
             last_ts = (session.query(func.max(TranscriptSegment.timestamp))
                        .filter(TranscriptSegment.meeting_id == meeting.id).scalar())
+            if last_ts is None:
+                # 一段逐字稿都沒有（剛開始就當機、檔案轉錄還沒轉出任何一段）：不留下空會議
+                session.delete(meeting)
+                continue
+            recovered_meeting_ids.append(meeting.id)
             meeting.status = "completed"
             if last_ts is not None:
                 meeting.duration_sec = round(float(last_ts), 1)

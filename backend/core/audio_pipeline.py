@@ -212,7 +212,15 @@ class WhisperTranscriber:
         self.device: Optional[str] = None        # 實際使用的裝置：cuda / igpu / cpu / openvino-cpu
 
     def load(self):
-        """懶載入 Whisper 模型
+        """載入 Whisper 模型（取得轉錄鎖）。
+
+        原本不持鎖：即時錄音開始時套用新設定（apply_settings 把模型換成 None）的同時，
+        檔案轉錄可能正要使用模型 → AttributeError；兩邊同時載入時也會各載一份（約 1.6 GB）"""
+        with self._lock:
+            self._load_locked()
+
+    def _load_locked(self):
+        """懶載入 Whisper 模型（呼叫前必須持有 self._lock）
 
         裝置（WHISPER_DEVICE）：
           cuda：NVIDIA 顯示卡；載入失敗（沒有 NVIDIA 顯示卡 / CUDA）時依序改用 Intel 內顯、CPU，
@@ -368,11 +376,10 @@ class WhisperTranscriber:
         若 WHISPER_LANGUAGE=zh,en → dual-pass，各轉一次取 avg_logprob 最高者。
         Returns: (text, avg_log_prob, language)
         """
-        if not self._loaded:
-            self.load()
-
         self._lock.acquire()
         try:
+            if not self._loaded:
+                self._load_locked()
             languages = self._parse_languages()
 
             if len(languages) == 1:
@@ -395,9 +402,9 @@ class WhisperTranscriber:
 
     def transcribe_fast(self, audio: np.ndarray) -> tuple[str, float, str]:
         """暫定文字用的快速轉錄（只用第一個語言設定、greedy 解碼）"""
-        if not self._loaded:
-            self.load()
         with self._lock:
+            if not self._loaded:
+                self._load_locked()
             return self._transcribe_single(audio, self._parse_languages()[0], fast=True)
 
     def unload(self):

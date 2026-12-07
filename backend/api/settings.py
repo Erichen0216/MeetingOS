@@ -5,10 +5,11 @@
 
 import os
 import logging
+import time
 from pathlib import Path
 from typing import Annotated, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.config import (BACKEND_ROOT, DATA_DIR, MAX_CHUNK_DURATION_RANGE,
@@ -153,8 +154,20 @@ def _write_env(env: dict):
 
     # 先寫暫存檔再取代：寫到一半當機 / 斷電時 .env 不會只剩一半（設定與金鑰遺失）
     tmp = ENV_PATH.with_name(ENV_PATH.name + ".tmp")
-    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.replace(tmp, ENV_PATH)
+    try:
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        # Windows：.env 正被其他執行緒 / 防毒軟體讀取時取代會失敗（PermissionError），稍後重試
+        for attempt in range(5):
+            try:
+                os.replace(tmp, ENV_PATH)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.1)
+    except BaseException:
+        tmp.unlink(missing_ok=True)       # 暫存檔含金鑰，不留在磁碟上
+        raise
 
 
 def _mask_key(key: str) -> str:
@@ -268,11 +281,17 @@ async def update_settings(update: SettingsUpdate):
             str_value = " ".join(str(value).splitlines()).strip()
             if env.get(env_key) != str_value:
                 env[env_key] = str_value
-                os.environ[env_key] = str_value
                 changes.append(env_key)
 
     if changes:
-        _write_env(env)
+        # 先寫檔、成功後才套用到目前的程式：原本先改環境變數，寫檔失敗時兩邊不一致
+        try:
+            _write_env(env)
+        except OSError as e:
+            logger.error(f"Failed to write settings file: {type(e).__name__}")
+            raise HTTPException(status_code=500, detail="設定檔寫入失敗（檔案可能正被其他程式使用），請再試一次")
+        for env_key in changes:
+            os.environ[env_key] = env[env_key]
         logger.info(f"Settings updated: {', '.join(changes)}")
 
     return {
