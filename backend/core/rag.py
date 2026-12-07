@@ -322,11 +322,14 @@ def _rrf(vec_results, bm25_results, k=60, n=15):
         methods.setdefault(key, set()).add("bm25")
 
     ranked = sorted(scores.keys(), key=lambda x: -scores[x])
+    # 原始 RRF 分數最高只有 2/k（約 0.033），畫面顯示成百分比時每個來源都是「3%」。
+    # 換算成 0～1：兩種檢索都排第一 = 1，只有一種檢索排第一 = 0.5
+    best = 2.0 / k
     return [{
-        **items[k],
-        "score": round(scores[k], 4),
-        "method": "+".join(sorted(methods[k])),
-    } for k in ranked[:n]]
+        **items[key],
+        "score": round(scores[key] / best, 3),
+        "method": "+".join(sorted(methods[key])),
+    } for key in ranked[:n]]
 
 
 # ── Hybrid Search ─────────────────────

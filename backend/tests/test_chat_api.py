@@ -156,3 +156,13 @@ def test_non_stream_llm_failure_is_not_500(client, monkeypatch):
     monkeypatch.setattr(llm, "_call_llm_chat", boom)
     r = client.post("/api/chat", json={"messages": [{"role": "user", "content": "問題"}], "use_rag": False, "stream": False})
     assert r.status_code == 200 and "AI 回覆失敗" in r.json()["reply"]
+
+
+def test_hybrid_score_is_shown_as_meaningful_percentage():
+    """RRF 原始分數最高約 0.033，畫面上每個來源都顯示「3%」：換算成 0～1"""
+    from backend.core.rag import _rrf
+    a = {"meeting_id": "m", "timestamp": 1.0, "speaker_name": "甲", "text": "預算"}
+    b = {"meeting_id": "m", "timestamp": 2.0, "speaker_name": "乙", "text": "時程"}
+    out = _rrf([a, b], [a])
+    assert out[0]["text"] == "預算" and out[0]["score"] == 1.0          # 兩種檢索都排第一
+    assert out[1]["text"] == "時程" and 0.4 < out[1]["score"] < 0.5     # 只有向量檢索、排第二
