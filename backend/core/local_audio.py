@@ -19,6 +19,7 @@ from typing import Callable, Optional
 
 import numpy as np
 from backend.config import load_settings
+from backend.core import echo_filter
 from backend.core.segmenter import SpeechSegmenter, convertible_bytes, to_16k_mono
 
 logger = logging.getLogger("meetingos.local_audio")
@@ -61,7 +62,14 @@ class LocalAudioCapture:
     POLL_INTERVAL_SEC = 0.01  # 資料不足一個 chunk 時的輪詢間隔
     SEGMENT_INTERVAL_SEC = 0.2  # 切段判斷（人聲偵測）的執行間隔
     IDLE_GAP_SEC = 0.3          # 超過這麼久沒收到資料 → 視為靜音並補上（見 _pad_idle）
-    MIC_HOLD_MAX_SEC = 3.0      # 麥克風語句等待同時段系統音訊語句先送出的上限（見 _release_held_mic）
+    # 麥克風語句等待同時段系統音訊語句先送出的上限 = 強行截斷秒數 + 這個秒數（見 _release_held_mic）。
+    # 原本固定 3 秒：對方連續說話超過 3 秒沒停頓時（座談、簡報很常見），系統那句還沒切出來，
+    # 麥克風收到的回音就先送出、沒有文字可比對 → 被記成「我」說的（網路影片模擬 20 段漏網中 8 段）。
+    # 系統那句最晚在強行截斷時送出，所以等到那時一定比對得到。代價：與對方同時說話時，你的話最多晚約 17 秒出現。
+    MIC_HOLD_EXTRA_SEC = 2.0
+    # 轉錄前以音量起伏判斷喇叭回音的門檻（echo_filter.acoustic_echo_score）；None = 不使用
+    ACOUSTIC_ECHO_SCORE: Optional[float] = echo_filter.ACOUSTIC_ECHO_SCORE
+    SYSTEM_HISTORY_SEC = 60.0   # 保留最近多久的系統音訊（比對回音用；需大於暫緩上限 + 一句的長度）
     PARTIAL_INTERVAL_SEC = 1.0  # 還在說話時，每隔多久送出一次暫定片段（邊說邊出字）
     PARTIAL_MIN_SEC = 1.0       # 這句至少說了多久才送暫定片段（太短辨識不出內容）
 
@@ -111,6 +119,8 @@ class LocalAudioCapture:
         self._padded_until = {"mic": 0.0, "system": 0.0}
         # 暫緩送出的麥克風語句：[(audio, start_ago, 暫緩的時間)]（受 _seg_lock 保護）
         self._held_mic: list = []
+        # 最近的系統音訊（16 kHz，結尾 = 現在；與系統音訊 segmenter 的時間軸相同，受 _seg_lock 保護）
+        self._system_history = np.zeros(0, dtype=np.float32)
 
         # 裝置資訊（start 後填入）
         self._mic_rate = 16000
@@ -247,6 +257,7 @@ class LocalAudioCapture:
             for track in ("mic", "system")
         }
         self._held_mic = []
+        self._system_history = np.zeros(0, dtype=np.float32)
         self._reset_idle_clock()
         opened = {"mic": None, "loopback": None}
 
@@ -379,6 +390,7 @@ class LocalAudioCapture:
             for seg in self._segmenters.values():
                 seg.reset()
             self._held_mic = []
+            self._system_history = np.zeros(0, dtype=np.float32)   # 暫停期間的時間不連續
             self._reset_idle_clock()
         logger.info("Local audio capture resumed.")
 
@@ -518,18 +530,23 @@ class LocalAudioCapture:
         用喇叭開會時，麥克風會收到系統音訊的回音；轉錄端以「同時段系統音訊的文字」
         判斷回音（echo_filter.py），所以系統那句必須先送出。兩軌的切點不一定在
         同一次檢查中出現：系統音訊在麥克風這句結束前就已開始、但還沒送出的語音，
-        先等它送出（最多 MIC_HOLD_MAX_SEC 秒，避免對方一直說話時你的話遲遲不出現）。
+        先等它送出（最多「強行截斷秒數 + MIC_HOLD_EXTRA_SEC」秒：系統那句最晚在強行截斷時送出）。
         """
         now = time.time()
         system = self._segmenters.get("system")
         pending = system.pending_speech_ago if system else None
+        hold_max = self._mic_hold_max_sec()
         keep = []
         for i, (audio, ago, held_at, forced) in enumerate(self._held_mic):
             waited = now - held_at
             ago_now = ago + waited
             end_ago = ago_now - len(audio) / self.TARGET_RATE
-            if (not force and waited < self.MIC_HOLD_MAX_SEC
-                    and pending is not None and pending > end_ago):
+            # 系統音訊沒送出的語音與這句重疊的秒數。文字比對要求這句至少一半的時間與系統音訊重疊
+            # （EchoFilter.MIN_OVERLAP），重疊太少時等了也判斷不出回音：輪流說話（你說完對方馬上接話）
+            # 不必等對方那句說完。音量起伏的比對用的是原始聲音，不需要等
+            overlap = min(pending, ago_now) - end_ago if pending is not None else 0.0
+            if (not force and waited < hold_max
+                    and overlap >= echo_filter.EchoFilter.MIN_OVERLAP * len(audio) / self.TARGET_RATE):
                 keep = self._held_mic[i:]      # 依序送出：後面的語句也一起等
                 break
             self._emit("mic", audio, ago_now, forced)
@@ -562,8 +579,11 @@ class LocalAudioCapture:
         since = max(last, self._padded_until[track])
         n = int((now - since) * self.TARGET_RATE)
         if n > 0:
-            self._segmenters[track].feed(np.zeros(n, dtype=np.float32))
+            silence = np.zeros(n, dtype=np.float32)
+            self._segmenters[track].feed(silence)
             self._padded_until[track] = now
+            if track == "system":
+                self._remember_system(silence)
 
     def _take_raw(self, track: str) -> bytes:
         """取走可完整換算的原始 PCM（呼叫端須持有 _seg_lock）"""
@@ -585,6 +605,7 @@ class LocalAudioCapture:
             audio = to_16k_mono(raw, self._mic_rate, self._mic_channels)
         else:
             audio = to_16k_mono(raw, self._loopback_rate, self._loopback_channels)
+            self._remember_system(audio)
         self._segmenters[track].feed(audio)
 
     def _finish_all(self):
@@ -607,7 +628,33 @@ class LocalAudioCapture:
                     audio, ago = chunk
                     self._emit(track, audio, ago, getattr(chunk, "forced", False))
 
+    def _mic_hold_max_sec(self) -> float:
+        system = self._segmenters.get("system")
+        max_chunk = system.max_len / self.TARGET_RATE if system else self.max_chunk_sec
+        return max_chunk + self.MIC_HOLD_EXTRA_SEC
+
+    def _remember_system(self, audio: np.ndarray):
+        """記下系統音訊（呼叫端須持有 _seg_lock）"""
+        keep = int(self.SYSTEM_HISTORY_SEC * self.TARGET_RATE)
+        self._system_history = np.concatenate([self._system_history, audio])[-keep:]
+
+    def _acoustic_echo_score(self, audio: np.ndarray, start_ago: float) -> Optional[float]:
+        """麥克風這句與同時段系統音訊的音量起伏相關係數（呼叫端須持有 _seg_lock）"""
+        hist = self._system_history
+        start = len(hist) - int(round(start_ago * self.TARGET_RATE))   # 這句開頭在歷史中的位置
+        if start < 0 or start >= len(hist):
+            return None
+        lead = min(int(0.5 * self.TARGET_RATE), start)
+        end = min(len(hist), start + len(audio) + int(0.5 * self.TARGET_RATE))
+        return echo_filter.acoustic_echo_score(audio, hist[start - lead:end], lead)
+
     def _emit(self, track: str, audio: np.ndarray, start_ago: float, forced: bool = False):
+        if track == "mic" and self.ACOUSTIC_ECHO_SCORE is not None:
+            score = self._acoustic_echo_score(audio, start_ago)
+            if score is not None and score >= self.ACOUSTIC_ECHO_SCORE:
+                logger.info(f"[mic] Speaker echo dropped before transcription: "
+                            f"{len(audio) / self.TARGET_RATE:.1f}s, sound match {score:.2f}")
+                return
         speaker = self._my_name if track == "mic" else "系統音訊"
         rms = float(np.sqrt(np.mean(audio ** 2))) if len(audio) else 0.0
         logger.info(f"[{track}] Flushing chunk: {len(audio) / self.TARGET_RATE:.1f}s, "

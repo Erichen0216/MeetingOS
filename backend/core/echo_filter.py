@@ -12,11 +12,18 @@ MeetingOS 喇叭回音過濾
 或與對方同時說不同的話（文字不同）都不會被誤刪。
 
 前提：系統音訊那句必須比麥克風那句先完成轉錄。收音端（local_audio）在系統音訊
-同一時段還有沒送出的語音時，會暫緩送出麥克風那句（最多數秒）來保證這個順序。
+同一時段還有沒送出的語音時，會暫緩送出麥克風那句（最多「強行截斷秒數 + 2 秒」）來保證這個順序。
+
+另一種判斷（acoustic_echo_score，收音端在轉錄前使用）：比對兩軌的音量起伏。
+小聲的回音常被辨識成不同的字、甚至英文（2026-12-07 網路影片模擬：25 段被記成「我」的
+語句中 12 段是這種回音，文字相似度只有 0.2～0.5，與自己說話的 0.1～0.45 重疊，文字無法區分），
+但回音的音量起伏一定跟著系統音訊；自己說話則不會。
 """
 
 import difflib
-from typing import List, Tuple
+from typing import List, Optional, Tuple
+
+import numpy as np
 
 
 def normalize_text(text: str) -> str:
@@ -90,3 +97,62 @@ class EchoFilter:
         if cur_e is not None:
             total += cur_e - cur_s
         return total
+
+
+# ── 聲音比對：音量起伏（不需要文字，轉錄前就能判斷）──────────────
+#
+# 依據（2026-12-07，座談會 62 分鐘當系統音訊、另一位講者當自己，回音模擬筆電喇叭：
+# 延遲 10～250 ms、去低頻、殘響 0.2～0.7 秒、底噪，各 400 句 2～15 秒）：
+#   回音（系統音訊的 3%～50% 音量）                 0.77～0.98
+#   自己說話（對方安靜 / 對方說話但戴耳機）          最高 0.29 / 0.62
+#   自己說話時同時有回音                             回音比自己小 14 dB 以上時最高 0.79；
+#                                                     回音只小 6 dB（喇叭很大聲）時 11% ≥ 0.8
+ENV_FRAME = 320                 # 20 ms
+ENV_FLOOR_DB = -60.0            # 更小聲的都當作同樣安靜（補上的靜音是 0，不要讓 -100 dB 主導相關係數）
+SYSTEM_ACTIVE_DB = -45.0        # 系統音訊在這段時間至少要有 30% 的時間有聲音，才可能有回音
+SYSTEM_ACTIVE_RATIO = 0.3
+MIN_MIC_SEC = 1.0               # 太短的語句音量起伏太少，不判斷
+LAG_MIN_SEC = -0.2              # 麥克風相對系統音訊的時間差：兩個裝置的時間有誤差，容許稍早
+LAG_MAX_SEC = 0.5               # 喇叭到麥克風的延遲 + 裝置緩衝
+ACOUSTIC_ECHO_SCORE = 0.8
+
+
+def _env_db(x: np.ndarray) -> np.ndarray:
+    n = len(x) // ENV_FRAME
+    e = (x[: n * ENV_FRAME].astype(np.float64).reshape(n, ENV_FRAME) ** 2).mean(1)
+    return np.maximum(10 * np.log10(e + 1e-12), ENV_FLOOR_DB)
+
+
+def acoustic_echo_score(mic: np.ndarray, system: np.ndarray, lead: int) -> Optional[float]:
+    """麥克風語句與同時段系統音訊「音量起伏」的最大相關係數（-1～1）；無法判斷時回傳 None
+
+    mic：麥克風這一句（16 kHz）
+    system：同時段的系統音訊，前面多 lead 個樣本（system[lead] 對齊 mic[0]），後面可以多一些
+    """
+    rate = 16000
+    if len(mic) < MIN_MIC_SEC * rate:
+        return None
+    em, es = _env_db(mic), _env_db(system)
+    lead_f = lead // ENV_FRAME
+    aligned = es[lead_f: lead_f + len(em)]
+    if len(aligned) < len(em) * 0.8:
+        return None                       # 沒有這段時間的系統音訊（剛開始錄音、系統音訊軌沒開）
+    if np.mean(aligned > SYSTEM_ACTIVE_DB) < SYSTEM_ACTIVE_RATIO:
+        return None                       # 系統音訊這段時間幾乎安靜：不可能是回音
+    if em.std() < 1e-3:
+        return None
+    best = None
+    min_frames = int(len(em) * 0.8)
+    for lag in range(int(LAG_MIN_SEC * rate) // ENV_FRAME, int(LAG_MAX_SEC * rate) // ENV_FRAME + 1):
+        # 麥克風比系統慢 lag 個 frame：mic 第 k 個 frame 對應 system 第 lead_f + k - lag 個。
+        # 系統音訊不夠早（剛開始錄音）或不夠晚時，只比對兩邊都有的部分（至少 80%）
+        k0 = max(0, lag - lead_f)
+        k1 = min(len(em), len(es) - lead_f + lag)
+        if k1 - k0 < min_frames:
+            continue
+        a, ref = em[k0:k1], es[lead_f + k0 - lag: lead_f + k1 - lag]
+        if a.std() < 1e-3 or ref.std() < 1e-3:
+            continue
+        c = float(np.corrcoef(a, ref)[0, 1])
+        best = c if best is None else max(best, c)
+    return best

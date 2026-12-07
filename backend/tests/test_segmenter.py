@@ -262,6 +262,7 @@ def test_pending_audio_is_the_unsent_sentence():
 def _echo_capture(monkeypatch, clock):
     cap = _capture(monkeypatch, clock)
     cap._mic_stream = object()
+    cap.ACOUSTIC_ECHO_SCORE = None        # 這幾項測順序；轉錄前的聲音比對另外測（見下方 _sound_capture）
     sent = []
     cap.on_chunk = lambda track, audio, name, ago, forced=False: sent.append((track, round(len(audio) / RATE, 1), ago))
     return cap, sent
@@ -300,17 +301,49 @@ def test_mic_is_not_held_when_system_is_silent(monkeypatch):
     assert [t for t, _, _ in sent] == ["mic"]
 
 
-def test_mic_hold_is_bounded(monkeypatch):
-    """對方一直說話（沒有停頓）時，你的話最多只等 MIC_HOLD_MAX_SEC 秒"""
+def test_mic_waits_until_system_is_force_split(monkeypatch):
+    """對方一直說話（沒有停頓）：系統那句到強行截斷才送出。麥克風那句要等到那時
+    （原本只等 3 秒就先送出，沒有文字可比對，回音被記成「我」說的），且有上限"""
     clock = {"t": 1000.0}
     cap, sent = _echo_capture(monkeypatch, clock)
     _tick(cap, clock, mic=speech(2.0), system=speech(2.0), sec=2.0)
     ticks = 0
-    while not sent and ticks < 50:
+    while "mic" not in [t for t, _, _ in sent] and ticks < 100:
         _tick(cap, clock, system=speech(0.2))
         ticks += 1
+    assert [t for t, _, _ in sent] == ["system", "mic"]
+    assert 3.0 < ticks * 0.2 <= 10.0 + cap.MIC_HOLD_EXTRA_SEC     # 強行截斷 10 秒（make 的預設）
+
+
+def test_turn_taking_does_not_wait_for_the_other_sentence(monkeypatch):
+    """你說完對方馬上接話（只重疊一點點）：不用等對方那句說完才出現你的話"""
+    clock = {"t": 1000.0}
+    cap, sent = _echo_capture(monkeypatch, clock)
+    for i in range(15):                                   # 你說 3 秒；最後 0.4 秒對方開始說
+        _tick(cap, clock, mic=speech(0.2), system=speech(0.2) if i >= 13 else None)
+    ticks = 0
+    while "mic" not in [t for t, _, _ in sent] and ticks < 60:
+        _tick(cap, clock, system=speech(0.2))             # 對方一直說
+        ticks += 1
+    assert [t for t, _, _ in sent] == ["mic"]             # 對方那句還沒說完
+    assert ticks * 0.2 <= 1.5 + 0.5                       # 停頓 1.5 秒後就送出
+
+
+def test_mic_hold_has_an_upper_bound(monkeypatch):
+    """系統那句因故一直沒送出時，麥克風那句最多等「強行截斷秒數 + MIC_HOLD_EXTRA_SEC」"""
+    clock = {"t": 1000.0}
+    cap, sent = _echo_capture(monkeypatch, clock)
+    cap._held_mic = [(speech(2.0), 3.5, clock["t"], False)]   # 2 秒的一句，3.5 秒前開始說
+    system = cap._segmenters["system"]
+    system._buf = np.zeros(RATE * 30, dtype=np.float32)
+    system._speech_start = 0                              # 系統音訊有 30 秒前就開始、還沒送出的語音
+    waited = 0.0
+    while cap._held_mic and waited < 30:
+        clock["t"] += 0.2
+        waited += 0.2
+        cap._release_held_mic()
     assert [t for t, _, _ in sent] == ["mic"]
-    assert ticks * 0.2 <= 1.5 + cap.MIC_HOLD_MAX_SEC + 0.3   # 停頓 1.5 秒 + 等待上限
+    assert waited <= cap._mic_hold_max_sec() + 0.25
 
 
 def test_stop_sends_system_before_held_mic(monkeypatch):
@@ -485,3 +518,106 @@ def test_finish_keeps_forced_flag():
     cap._feed = lambda track: None
     cap._finish_all()
     assert sent == [("system", True), ("system", False)]
+
+
+# ── 喇叭回音：轉錄前比對兩軌的音量起伏 ──────────────────
+
+def syllables(sec, seed, amp=0.3):
+    """像說話一樣有起伏的聲音：80～300 ms 的音節與停頓交錯"""
+    rng = np.random.default_rng(seed)
+    n = int(sec * RATE)
+    env = np.zeros(n, dtype=np.float32)
+    i = 0
+    while i < n:
+        on = int(rng.uniform(0.08, 0.3) * RATE)
+        env[i:i + on] = rng.uniform(0.5, 1.0)
+        i += on + int(rng.uniform(0.05, 0.25) * RATE)
+    return (rng.normal(0, amp, n) * env).astype(np.float32)
+
+
+def echo_of(x, gain=0.4, delay_sec=0.08):
+    d = int(delay_sec * RATE)
+    return (np.concatenate([np.zeros(d, np.float32), x])[: len(x)] * gain).astype(np.float32)
+
+
+def _sound_capture(monkeypatch, clock):
+    """經過真正的收音路徑（原始 PCM → _feed）：系統音訊歷史與 segmenter 同一條時間軸"""
+    cap = _capture(monkeypatch, clock)
+    cap._mic_stream = object()
+    cap._mic_rate = cap._loopback_rate = RATE
+    cap._mic_channels = cap._loopback_channels = 1
+    sent = []
+    cap.on_chunk = lambda track, audio, name, ago, forced=False: sent.append(track)
+    return cap, sent
+
+
+def _run(cap, clock, mic, system, sec=0.2):
+    step = int(sec * RATE)
+    for i in range(0, max(len(mic), len(system)), step):
+        clock["t"] += sec
+        for buf, x in ((cap._mic_buffer, mic), (cap._loopback_buffer, system)):
+            piece = x[i:i + step]
+            piece = np.concatenate([piece, np.zeros(step - len(piece), np.float32)])
+            buf.extend((np.clip(piece, -1, 1) * 32767).astype(np.int16).tobytes())
+        cap._last_data["mic"] = cap._last_data["system"] = clock["t"]
+        cap._segment_tick(set())
+
+
+def test_speaker_echo_is_dropped_before_transcription(monkeypatch):
+    """麥克風只收到喇叭回音：不送去轉錄（不靠文字，辨識成別的字也濾得掉）"""
+    clock = {"t": 1000.0}
+    cap, sent = _sound_capture(monkeypatch, clock)
+    talk = syllables(6.0, seed=1)
+    _run(cap, clock, mic=np.concatenate([echo_of(talk), np.zeros(RATE * 4, np.float32)]),
+         system=np.concatenate([talk, np.zeros(RATE * 4, np.float32)]))
+    assert sent == ["system"]
+
+
+def test_own_speech_while_other_side_talks_is_kept(monkeypatch):
+    """對方說話時你也在說（戴耳機、沒有回音）：音量起伏不同，照常轉錄"""
+    clock = {"t": 1000.0}
+    cap, sent = _sound_capture(monkeypatch, clock)
+    pad = np.zeros(RATE * 4, np.float32)
+    _run(cap, clock, mic=np.concatenate([syllables(6.0, seed=2), pad]),
+         system=np.concatenate([syllables(6.0, seed=3), pad]))
+    assert sorted(sent) == ["mic", "system"]
+
+
+def test_own_speech_over_quiet_echo_is_kept(monkeypatch):
+    """你說話時喇叭也有小聲的回音：以你的聲音為主，照常轉錄"""
+    clock = {"t": 1000.0}
+    cap, sent = _sound_capture(monkeypatch, clock)
+    pad = np.zeros(RATE * 4, np.float32)
+    other = syllables(6.0, seed=4)
+    _run(cap, clock, mic=np.concatenate([syllables(6.0, seed=5) + echo_of(other, gain=0.1), pad]),
+         system=np.concatenate([other, pad]))
+    assert sorted(sent) == ["mic", "system"]
+
+
+def test_own_speech_while_other_side_is_silent_is_kept(monkeypatch):
+    clock = {"t": 1000.0}
+    cap, sent = _sound_capture(monkeypatch, clock)
+    _run(cap, clock, mic=np.concatenate([syllables(5.0, seed=6), np.zeros(RATE * 4, np.float32)]),
+         system=np.zeros(RATE * 9, np.float32))
+    assert sent == ["mic"]
+
+
+def test_echo_check_can_be_disabled(monkeypatch):
+    clock = {"t": 1000.0}
+    cap, sent = _sound_capture(monkeypatch, clock)
+    cap.ACOUSTIC_ECHO_SCORE = None
+    talk = syllables(6.0, seed=1)
+    _run(cap, clock, mic=np.concatenate([echo_of(talk), np.zeros(RATE * 4, np.float32)]),
+         system=np.concatenate([talk, np.zeros(RATE * 4, np.float32)]))
+    assert sorted(sent) == ["mic", "system"]
+
+
+def test_system_history_is_bounded_and_cleared_on_resume(monkeypatch):
+    clock = {"t": 1000.0}
+    cap, sent = _sound_capture(monkeypatch, clock)
+    cap.SYSTEM_HISTORY_SEC = 5.0
+    _run(cap, clock, mic=np.zeros(RATE * 8, np.float32), system=syllables(8.0, seed=7))
+    assert len(cap._system_history) <= 5 * RATE
+    cap._paused = True
+    cap.resume()
+    assert len(cap._system_history) == 0

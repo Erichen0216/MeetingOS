@@ -149,3 +149,64 @@ def test_pipeline_never_filters_system_audio():
     out = _run_pipeline([("local_mic", REMOTE, 8.0, 6.0),
                          ("local_system", REMOTE, 8.0, 6.0)])
     assert [s for s, _ in out] == ["local_mic", "local_system"]
+
+
+# ── 聲音比對：音量起伏 ──────────────────
+
+from backend.core.echo_filter import acoustic_echo_score  # noqa: E402
+
+RATE = 16000
+
+
+def _syllables(sec, seed, amp=0.3):
+    rng = np.random.default_rng(seed)
+    n = int(sec * RATE)
+    env = np.zeros(n, dtype=np.float32)
+    i = 0
+    while i < n:
+        on = int(rng.uniform(0.08, 0.3) * RATE)
+        env[i:i + on] = rng.uniform(0.5, 1.0)
+        i += on + int(rng.uniform(0.05, 0.25) * RATE)
+    return (rng.normal(0, amp, n) * env).astype(np.float32)
+
+
+def _room(x, gain, delay_sec, seed=0):
+    """喇叭 → 房間 → 麥克風：延遲、殘響、衰減、底噪"""
+    rng = np.random.default_rng(seed)
+    d = int(delay_sec * RATE)
+    y = np.concatenate([np.zeros(d, np.float32), x])[: len(x)]
+    t = np.arange(int(0.3 * RATE)) / RATE
+    ir = rng.normal(0, 1, len(t)) * np.exp(-6.9 * t / 0.3) * 0.15
+    ir[0] = 1.0
+    wet = np.convolve(y, ir)[: len(y)] * gain
+    return (wet + rng.normal(0, 0.002, len(wet))).astype(np.float32)
+
+
+LEAD = RATE // 2
+
+
+@pytest.mark.parametrize("gain, delay", [(0.05, 0.03), (0.2, 0.15), (0.6, 0.4)])
+def test_echo_follows_system_volume(gain, delay):
+    other = _syllables(8.0, seed=1)
+    mic = _room(other, gain, delay)[LEAD:LEAD + 6 * RATE]
+    assert acoustic_echo_score(mic, other, LEAD) >= 0.8
+
+
+def test_own_speech_does_not_follow_system_volume():
+    other = _syllables(8.0, seed=2)
+    mine = _syllables(6.0, seed=3)
+    assert acoustic_echo_score(mine, other, LEAD) < 0.5
+
+
+def test_no_judgement_when_system_is_silent_or_mic_is_short():
+    silent = np.zeros(8 * RATE, dtype=np.float32)
+    assert acoustic_echo_score(_syllables(6.0, seed=4), silent, LEAD) is None
+    assert acoustic_echo_score(_syllables(0.5, seed=4), _syllables(2.0, seed=5), LEAD) is None
+    assert acoustic_echo_score(_syllables(6.0, seed=4), _syllables(1.0, seed=5), LEAD) is None   # 沒有這段時間的系統音訊
+
+
+def test_echo_at_the_start_of_recording():
+    """剛開始錄音：系統音訊沒有更早的部分可比（lead = 0），仍要認得出回音"""
+    other = _syllables(6.0, seed=6)
+    mic = _room(other, 0.3, 0.1)
+    assert acoustic_echo_score(mic, other, 0) >= 0.8
