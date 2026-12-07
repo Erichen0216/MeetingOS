@@ -110,6 +110,17 @@ MODEL_ALIASES = {
     "breeze-asr-25": ("phate334/Breeze-ASR-25-int8-CT2", "94e2fbe7140d7b8094e47352ad0e8a338c4317c6"),  # pragma: allowlist secret（模型庫的公開 commit 版本，不是金鑰）
 }
 
+# 設定頁提供的其他模型：faster-whisper 內建名稱 → (模型庫, 固定版本)，原因同上。
+# 與 MODEL_ALIASES 分開：這些是原版 Whisper（有標點、需要繁體提示詞），不能套用 Breeze 的處理。
+# large-v3-turbo 的模型庫已由 mobiuslabsgmbh 改名為 dropbox-dash（2026-12-07 確認，版本與改名前相同）。
+# 不在這裡的名稱（使用者自訂）照 faster-whisper 原本的方式下載最新版。
+PINNED_MODELS = {
+    "small": ("Systran/faster-whisper-small", "536b0662742c02347bc0e980a01041f333bce120"),  # pragma: allowlist secret
+    "base": ("Systran/faster-whisper-base", "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66"),  # pragma: allowlist secret
+    "large-v3-turbo": ("dropbox-dash/faster-whisper-large-v3-turbo",
+                       "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"),  # pragma: allowlist secret
+}
+
 # 大模型在 CPU 上跟不上即時轉錄（每秒語音需要超過 1 秒運算）；
 # 改用 CPU 時一律換成 small
 _CPU_MODEL = "small"
@@ -271,7 +282,7 @@ class WhisperTranscriber:
     def _load_ct2(self, name: str, device: str, compute_type: str):
         """faster-whisper（CTranslate2）"""
         from faster_whisper import WhisperModel
-        repo, revision = MODEL_ALIASES.get(name, (name, None))
+        repo, revision = MODEL_ALIASES.get(name) or PINNED_MODELS.get(name) or (name, None)
         logger.info(f"Loading faster-whisper {name} (device={device}, compute={compute_type}); "
                     f"first use of a model downloads it (large models ~1.6 GB)")
         self._model = WhisperModel(repo, revision=revision, device=device, compute_type=compute_type)

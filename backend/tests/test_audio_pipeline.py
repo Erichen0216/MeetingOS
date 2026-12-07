@@ -370,3 +370,54 @@ def test_switching_model_waits_for_transcription_in_progress(monkeypatch):
     assert errors == []
     t.transcribe(np.zeros(1600, dtype=np.float32))     # 換模型後第一次使用：自動載入新模型
     assert t._loaded and loads[-1] == "small"
+
+
+@pytest.mark.parametrize("name, repo, revision", [
+    ("breeze-asr-25", "phate334/Breeze-ASR-25-int8-CT2", "94e2fbe7140d7b8094e47352ad0e8a338c4317c6"),  # pragma: allowlist secret
+    ("small", "Systran/faster-whisper-small", "536b0662742c02347bc0e980a01041f333bce120"),  # pragma: allowlist secret
+    ("base", "Systran/faster-whisper-base", "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66"),  # pragma: allowlist secret
+    ("large-v3-turbo", "dropbox-dash/faster-whisper-large-v3-turbo", "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"),  # pragma: allowlist secret
+    ("medium", "medium", None),          # 使用者自訂的名稱：照 faster-whisper 原本的方式
+])
+def test_models_are_downloaded_at_pinned_revision(monkeypatch, name, repo, revision):
+    """設定頁提供的模型都固定版本：模型庫日後更新或被替換時，不會自動改用未驗證過的檔案"""
+    import sys as _sys
+    from types import ModuleType
+    from backend.core import audio_pipeline as ap
+    from backend.config import Settings
+    calls = []
+    fake = ModuleType("faster_whisper")
+    fake.WhisperModel = lambda repo, **kw: calls.append((repo, kw["revision"])) or object()
+    monkeypatch.setitem(_sys.modules, "faster_whisper", fake)
+    t = ap.WhisperTranscriber(Settings())
+    t._load_ct2(name, "cpu", "int8")
+    assert calls == [(repo, revision)]
+    assert t._model_name == name
+
+
+def test_pinned_models_keep_whisper_text_handling():
+    """固定版本的原版 Whisper 模型仍要加繁體提示詞、不套用 Breeze 的補標點"""
+    from backend.core import audio_pipeline as ap
+    for name in ap.PINNED_MODELS:
+        assert name not in ap.MODEL_ALIASES
+    assert not ap._is_large_model("small") and not ap._is_large_model("base")
+    assert ap._is_large_model("large-v3-turbo")      # CPU 上仍改用 small
+
+
+def test_embedding_model_is_pinned(monkeypatch):
+    from backend.core import rag
+    seen = {}
+
+    class FakeEF:
+        def __init__(self, **kw):
+            seen.update(kw)
+
+    class FakeClient:
+        def get_or_create_collection(self, **kw):
+            return "collection"
+    monkeypatch.setattr(rag, "_collection", None)
+    monkeypatch.setattr(rag, "_get_client", lambda: FakeClient())
+    monkeypatch.setattr(rag.embedding_functions, "SentenceTransformerEmbeddingFunction", FakeEF)
+    assert rag._get_collection() == "collection"
+    assert seen == {"model_name": "intfloat/multilingual-e5-base",
+                    "revision": "d128750597153bb5987e10b1c3493a34e5a4502a"}  # pragma: allowlist secret

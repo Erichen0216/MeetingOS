@@ -33,6 +33,9 @@ def loads(monkeypatch):
 
     class FakeModel:
         def __init__(self, name, device="auto", compute_type="default", revision=None, **kw):
+            # 固定版本的內建模型（PINNED_MODELS）記成設定名稱，讓下面的測試專注在裝置選擇；
+            # 版本固定本身由 test_audio_pipeline.test_models_are_downloaded_at_pinned_revision 測
+            name, revision = _PINNED_NAMES.get((name, revision), (name, revision))
             calls.append((name, device, compute_type, revision))
             if device in fail_on:
                 raise RuntimeError("CUDA driver not found")
@@ -54,6 +57,9 @@ def loads(monkeypatch):
     return calls, fail_on
 
 
+_PINNED_NAMES = {spec: (name, None) for name, spec in apm.PINNED_MODELS.items()}
+
+
 def _load(model, device="cuda", compute="int8_float16"):
     WhisperTranscriber(Settings(whisper_model=model, whisper_device=device,
                                 whisper_compute_type=compute)).load()
@@ -68,9 +74,10 @@ def test_breeze_alias_uses_pinned_repo_revision(loads):
 
 
 def test_plain_model_name_is_passed_through(loads):
+    """使用者自訂的模型名稱（不在 MODEL_ALIASES / PINNED_MODELS）照原樣交給 faster-whisper"""
     calls, _ = loads
-    _load("small")
-    assert calls == [("small", "cuda", "int8_float16", None)]
+    _load("medium")
+    assert calls == [("medium", "cuda", "int8_float16", None)]
 
 
 def test_large_model_falls_back_to_small_when_cuda_unavailable(loads):

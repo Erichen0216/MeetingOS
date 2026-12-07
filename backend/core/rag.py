@@ -21,6 +21,8 @@ logger = logging.getLogger("meetingos.rag")
 
 # Embedding 模型：multilingual-e5-base（支援 100+ 語言，中文優秀）
 EMBEDDING_MODEL = "intfloat/multilingual-e5-base"
+# 固定版本：模型庫日後更新時，新舊向量不會混在同一個索引裡（換版本需要重建索引）
+EMBEDDING_REVISION = "d128750597153bb5987e10b1c3493a34e5a4502a"  # pragma: allowlist secret（公開 commit 版本，不是金鑰）
 
 CHROMA_DIR = DATA_DIR / "chroma"
 CHROMA_DIR.mkdir(parents=True, exist_ok=True)
@@ -59,6 +61,7 @@ def _get_collection():
                 client = _get_client()
                 ef = embedding_functions.SentenceTransformerEmbeddingFunction(
                     model_name=EMBEDDING_MODEL,
+                    revision=EMBEDDING_REVISION,
                 )
                 _collection = client.get_or_create_collection(
                     name=COLLECTION_NAME,
