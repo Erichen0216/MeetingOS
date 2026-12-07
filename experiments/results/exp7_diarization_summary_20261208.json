@@ -1,0 +1,47 @@
+{
+  "experiment": "exp7_diarization",
+  "date": "2026-12-08",
+  "tool": "sherpa-onnx 2.0.3 OfflineSpeakerDiarization",
+  "segmentation": "csukuangfj/sherpa-onnx-pyannote-segmentation-3-0 model.onnx",
+  "embedding": "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx (csukuangfj/speaker-embedding-models)",
+  "window_shift_ratio": 0.5,
+  "metric_note": "pur = 使用者把多出來的名稱改成同一個名字之後，只有一人說話時段標對人的比例；lost = 被合併掉的真人數",
+  "alimeeting_far_ch1": {
+    "sessions": {
+      "R8009_M8021_MS810": {"speakers": 2, "minutes": 33.5},
+      "R8008_M8014_MS807": {"speakers": 3, "minutes": 32.3},
+      "R8002_M8002_MS802": {"speakers": 4, "minutes": 34.4},
+      "R8004_M8006_MS805": {"speakers": 4, "minutes": 32.8}
+    },
+    "campplus_threshold": {
+      "0.7": {"labels": [3, 6, 9, 9], "pur": [0.999, 0.985, 0.949, 0.941], "lost": [0, 0, 0, 0]},
+      "0.8": {"labels": [2, 3, 5, 5], "pur": [0.999, 0.985, 0.908, 0.921], "lost": [0, 0, 0, 1]},
+      "0.9": {"labels": [2, 3, 4, 4], "pur": [0.999, 0.985, 0.912, 0.920], "lost": [0, 0, 0, 1]}
+    },
+    "other_models_threshold_0.7": {
+      "eres2net_base_200k": {"labels": [2, 6, 11, 9], "pur": [0.999, 0.988, 0.933, 0.920], "lost": [0, 0, 0, 1]},
+      "campplus_zh_en_advanced": {"labels": [2, 7, 8, 12], "pur": [0.999, 0.982, 0.941, 0.978], "lost": [0, 0, 0, 0]}
+    }
+  },
+  "panel_video_62min": {
+    "reference": "t=0.6 分群中以畫面確認身分的 12 人（5 位座談、司儀、5 位提問、閉幕致詞）；其餘時段不計",
+    "campplus_threshold": {
+      "0.7": {"clusters": 16, "names_in_transcript": 15, "pur": 0.998, "lost": 0},
+      "0.8": {"clusters": 9, "pur": 0.848, "lost": 4},
+      "0.9": {"clusters": 8, "pur": 0.841, "lost": 5},
+      "1.0": {"clusters": 4, "pur": 0.599, "lost": 8}
+    },
+    "other_models_threshold_0.7": {
+      "eres2net_base_200k": {"clusters": 17, "pur": 0.998, "lost": 0},
+      "campplus_zh_en_advanced": {"clusters": 17, "pur": 0.980, "lost": 0},
+      "wespeaker_cnceleb_resnet34": {"clusters": 15, "pur": 0.996, "lost": 0}
+    },
+    "fixed_speaker_count": {"5": {"pur": 0.621, "lost": 7}, "12": {"pur": 0.918, "lost": 2}},
+    "transcript_lines": {"total": 302, "identified": 278, "correct_after_rename": 278, "names_shown": 16},
+    "speed": {"seconds": 112, "threads": 4, "peak_rss_mb": 714}
+  },
+  "per_sentence_embedding_alternative": {
+    "note": "每句逐字稿算一次聲紋再分群（不存音訊）；沒有共同可用的門檻",
+    "best_accuracy_range": [0.695, 0.878]
+  }
+}
