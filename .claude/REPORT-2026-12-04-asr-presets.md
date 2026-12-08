@@ -47,7 +47,7 @@
 - large-v3-turbo / small / base 沿用 faster-whisper 內建名稱下載，未固定 commit（與原本 small 相同）。
 - 實際 App 內彈窗未手動點選測試（以元件截圖 + API 測試代替），請使用者實際開啟確認。
 
-## AGY（Gemini 3.1 Pro）異質審查與仲裁（範圍 50768c0..3f50778）
+## AGY（Gemini 3.1 Pro）異質審查與仲裁（範圍 451acf7..cc04ed5）
 14 項逐條查證（第 3、14 項實機驗證）：
 
 | # | 指控 | 判定 | 處理 |
@@ -67,5 +67,5 @@
 | 13 | 非 Windows 偵測不到 CPU 名稱 | App 僅支援 Windows | 否決 |
 | 14 | OpenVINO 回傳語言可能帶 <\|zh\|> | 實測回傳 "zh" / "en" | 否決 |
 
-另：CI 金鑰掃描失敗（3f50778 修正）——Windows 上 detect-secrets 以 cp950 讀檔、含中文的檔案被整個略過，本機掃不到；
+另：CI 金鑰掃描失敗（cc04ed5 修正）——Windows 上 detect-secrets 以 cp950 讀檔、含中文的檔案被整個略過，本機掃不到；
 以 PYTHONUTF8=1 重掃全專案為 0 筆。測試 298 passed。
