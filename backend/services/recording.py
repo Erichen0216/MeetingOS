@@ -19,6 +19,7 @@ from backend.db.models import Meeting, TranscriptSegment
 from backend.core.audio_pipeline import AudioPipeline, PartialTranscript, TranscriptResult
 from backend.core.local_audio import LocalAudioCapture
 from backend.api import transcript as transcript_api
+from backend.services import diarization as diarization_service
 
 logger = logging.getLogger("meetingos")
 
@@ -28,6 +29,7 @@ settings = load_settings()
 audio_pipeline: AudioPipeline = None
 local_audio: LocalAudioCapture = None
 current_meeting_id: str = None
+SYSTEM_SPEAKER_ID = "local_system"   # on_local_audio_chunk：f"local_{track}"
 
 
 # ── 回調函數 ──────────────────────────
@@ -64,6 +66,10 @@ async def on_transcript(result: TranscriptResult):
         return
     finally:
         session.close()
+
+    # 對方那一軌的語句暫存起來，停止錄音後分辨說話者（麥克風那一軌就是「我」）
+    if result.speaker_id == SYSTEM_SPEAKER_ID and result.audio is not None:
+        diarization_service.add(current_meeting_id, seg_id, result.audio)
 
     # WebSocket 廣播
     await transcript_api.broadcast_transcript({
@@ -332,6 +338,7 @@ async def _start_local_recording(body: dict = None) -> dict:
         session.add(meeting)
         session.commit()
         current_meeting_id = meeting.id
+        diarization_service.begin(current_meeting_id)
     except Exception as e:
         session.rollback()
         logger.error(f"Failed to create meeting: {e}")
@@ -385,6 +392,7 @@ async def _start_local_recording(body: dict = None) -> dict:
             logger.exception("Failed to clean up audio capture")
         local_audio = None
         await audio_pipeline.stop(drain=False)  # 開始失敗：沒有要處理的片段
+        diarization_service.discard(current_meeting_id)
         session = get_session()
         try:
             meeting = session.get(Meeting, current_meeting_id)
@@ -528,7 +536,10 @@ async def _stop_local_recording() -> dict:
     current_meeting_id = None
 
     if empty:
+        diarization_service.discard(meeting_id)
         logger.info(f"Local recording stopped with no segments; empty meeting {meeting_id} removed.")
         return {"ok": True, "meeting_id": None, "empty": True}
+    if meeting_id:
+        diarization_service.finish(meeting_id, diarization_service.LIVE_DEFAULT_NAME)
     logger.info(f"Local recording stopped. Meeting: {meeting_id}")
     return {"ok": True, "meeting_id": meeting_id}

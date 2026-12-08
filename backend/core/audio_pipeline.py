@@ -16,7 +16,7 @@ import logging
 import re
 import time
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 import numpy as np
@@ -85,6 +85,7 @@ class TranscriptResult:
     confidence: float
     language: str
     inference_ms: float
+    audio: Optional[np.ndarray] = field(default=None, repr=False, compare=False)   # 這句的音訊（會後分辨說話者用）
 
 
 @dataclass
@@ -728,6 +729,7 @@ class AudioPipeline:
             confidence=confidence,
             language=language,
             inference_ms=round(inference_ms, 1),
+            audio=audio,
         )
 
         logger.info(f"[{timestamp:.1f}s] {speaker_name}: {len(text.strip())} chars, {inference_ms:.0f} ms")

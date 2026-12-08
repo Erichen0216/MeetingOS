@@ -312,3 +312,36 @@ def test_delete_protection_ignores_filename_case(env, db, monkeypatch):
         assert c.delete("/api/files/audio/A.WAV").status_code == 409
         gate.set()
         _wait_done(c)
+
+
+def test_file_speakers_are_diarized_after_transcription(env, db, monkeypatch, tmp_path):
+    """檔案轉完後在背景分辨說話者：「說話者」改成「說話者 1」「說話者 2」"""
+    import backend.config as config
+    from backend.core import diarization as core
+    from backend.services import diarization as diar_service
+    monkeypatch.setattr(config, "BACKEND_ROOT", tmp_path)
+    monkeypatch.setenv("AUTO_DIARIZATION", "True")
+    monkeypatch.setattr(core, "available", lambda: True)
+    seen = []
+
+    def fake_label(pieces):
+        seen.append([len(a) for _, a in pieces])
+        return {k: 1 + i % 2 for i, (k, _) in enumerate(pieces)}
+    monkeypatch.setattr(core, "label_pieces", fake_label)
+    reindexed = []
+
+    async def reindex(segs):          # 不載入真的檢索模型（會佔住索引執行緒約 20 秒，拖慢後面的測試）
+        reindexed.extend(segs)
+    monkeypatch.setattr(recording, "reindex_edited_segments", reindex)
+    _write_wav(env["audio_dir"] / "訪談.wav", [(1.0, 2.0), (6.0, 2.0), (11.0, 3.0)], 16.0)
+    with _client() as c:
+        c.post("/api/file-transcription", json={"type": "audio", "filename": "訪談.wav"})
+        assert _wait_done(c)["state"] == "done"
+        mid = _meetings(db)[0].id
+        end = time.monotonic() + 10
+        while time.monotonic() < end and [s.speaker_name for s in _segments(db, mid)][0] == service.SPEAKER_NAME:
+            time.sleep(0.05)
+    assert [s.speaker_name for s in _segments(db, mid)] == ["說話者 1", "說話者 2", "說話者 1"]
+    assert len(seen) == 1 and len(seen[0]) == 3 and min(seen[0]) >= 2 * RATE   # 每句的音訊都有暫存
+    assert not diar_service._path(mid).exists()
+    assert len(reindexed) == 3                        # 改了名字的段落重新索引

@@ -1410,6 +1410,9 @@ function handleWSMessage(data) {
     case 'sources_update':
       refreshSources();
       break;
+    case 'diarization':
+      onDiarization(data);
+      break;
     case 'device_error':
       // 錄音中裝置被拔除 / 停用：這一軌已收不到聲音（另一軌仍繼續錄）
       if (recording) {
@@ -2145,6 +2148,21 @@ async function saveSegmentEdit(segEl) {
   closeSegmentEditor(segEl);
   d.segments.forEach(applySegmentUpdate);
   toast('✅ 已儲存' + (d.segments.length > 1 ? '（' + d.segments.length + ' 段）' : ''), 'success');
+}
+
+// 會後分辨說話者（後端背景分析）：完成時更新畫面上這一場的說話者名稱
+function onDiarization(data) {
+  if (data.state === 'running') {
+    toast('👥 正在分辨說話者（一小時的錄音約需 2～4 分鐘），完成後逐字稿會自動更新');
+  } else if (data.state === 'failed') {
+    toast('⚠️ ' + (data.message || '無法分辨說話者'), 'error');
+  } else if (data.state === 'done' && data.segments && data.segments.length) {
+    data.segments.forEach(s => {
+      document.querySelectorAll('.seg[data-id="' + s.id + '"] .seg-speaker').forEach(el => { el.textContent = s.speaker_name; });
+      document.querySelectorAll('.sub-line[data-id="' + s.id + '"] .sub-speaker').forEach(el => { el.textContent = s.speaker_name; });
+    });
+    toast('👥 已分辨出 ' + data.speakers + ' 位說話者；同一人有多個名稱時，改成同一個名字即可合併', 'success');
+  }
 }
 
 // 把後端回傳的段落內容套用到逐字稿與字幕（同一段可能同時出現在兩處）
@@ -3607,6 +3625,15 @@ async function deleteFile(type, name) {
   </div>
 
   <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
+    <label style="font-size:11px;color:var(--accent);font-weight:600;text-transform:uppercase;letter-spacing:1px">👥 分辨說話者</label>
+    <div style="display:flex;gap:8px;margin-top:6px;align-items:center">
+      <input type="checkbox" id="sAutoDiarization" style="accent-color:var(--accent);width:16px;height:16px;">
+      <label for="sAutoDiarization" style="font-size:13px;color:var(--text-primary);">錄音停止、檔案轉完後自動分辨說話者</label>
+    </div>
+    <div style="font-size:10px;color:var(--text-muted);margin-top:4px">把「系統音訊」（對方）與匯入檔案的段落分成「說話者 1」「說話者 2」…；一小時的錄音約需 2～4 分鐘。錄音期間會暫存對方的語音（一小時約 115 MB），分析完即刪除。同一人出現多個名稱時，改成同一個名字並勾選「同名的全部改」即可合併</div>
+  </div>
+
+  <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
     <label style="font-size:11px;color:var(--warning);font-weight:600;text-transform:uppercase;letter-spacing:1px">✂️ 語意切片設定</label>
     <div style="margin-top:6px;display:flex;gap:12px">
       <div style="flex:1">
@@ -3730,6 +3757,7 @@ async function loadModalSettings() {
     document.getElementById('sSilenceSec').value = d.silence_threshold_sec || 3.0;
     document.getElementById('sMaxChunkSec').value = d.max_chunk_duration_sec || 20.0;
     document.getElementById('sEnableCorrection').checked = d.enable_correction !== false;
+    document.getElementById('sAutoDiarization').checked = d.auto_diarization !== false;
     document.getElementById('sCorrectionModel').value = d.correction_model || 'qwen3.5:4b';
     onProviderChange();
 
@@ -3823,6 +3851,7 @@ async function saveModalSettings() {
     silence_threshold_sec: parseFloat(document.getElementById('sSilenceSec').value),
     max_chunk_duration_sec: parseFloat(document.getElementById('sMaxChunkSec').value),
     enable_correction: document.getElementById('sEnableCorrection').checked,
+    auto_diarization: document.getElementById('sAutoDiarization').checked,
     correction_model: document.getElementById('sCorrectionModel').value,
     mic_device_index: parseInt(document.getElementById('sMicDev').value),
     loopback_device_index: parseInt(document.getElementById('sLoopbackDev').value),

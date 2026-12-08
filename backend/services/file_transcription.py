@@ -99,6 +99,8 @@ async def start(path: Path, file_type: str) -> dict:
         _update(state="error", error="建立會議記錄失敗，請確認資料庫檔案可寫入")
         raise JobError(500, "建立會議記錄失敗，請確認資料庫檔案可寫入")
     _update(meeting_id=meeting_id)
+    from backend.services import diarization as diarization_service
+    diarization_service.begin(meeting_id)
     _task = asyncio.get_running_loop().create_task(_run(path, meeting_id))
     return status()
 
@@ -121,16 +123,21 @@ def shutdown():
 # ── 執行 ──────────────────────────
 
 async def _run(path: Path, meeting_id: str):
+    from backend.services import diarization as diarization_service
     loop = asyncio.get_running_loop()
     try:
         count = await loop.run_in_executor(None, _work, path, meeting_id)
     except _Failed as e:
         _update(state="error", error=str(e))
+        _after_failure(meeting_id)
         return
     except Exception:
         logger.exception("File transcription failed")
         _update(state="error", error="轉錄失敗（詳細原因見後端記錄）")
+        _after_failure(meeting_id)
         return
+    if not count:
+        diarization_service.discard(meeting_id)
     if count:
         # 建立檢索索引（與錄音中的索引共用同一個執行緒）
         from backend.core import rag
@@ -139,6 +146,17 @@ async def _run(path: Path, meeting_id: str):
             await loop.run_in_executor(recording_service._rag_executor, rag.index_meeting, meeting_id)
         except Exception as e:
             logger.warning(f"RAG index of transcribed file failed (non-fatal): {e}")
+        # 分辨說話者（取消時也分析已轉好的段落）
+        diarization_service.finish(meeting_id, diarization_service.FILE_DEFAULT_NAME)
+
+
+def _after_failure(meeting_id: str):
+    """轉錄途中失敗：已轉好的段落仍保留（會議標記未完成）→ 照樣分辨說話者；沒有段落則刪除暫存"""
+    from backend.services import diarization as diarization_service
+    if _segment_count(meeting_id):
+        diarization_service.finish(meeting_id, diarization_service.FILE_DEFAULT_NAME)
+    else:
+        diarization_service.discard(meeting_id)
 
 
 def _work(path: Path, meeting_id: str) -> int:
@@ -169,6 +187,7 @@ def _transcribe_file(path: Path, meeting_id: str) -> tuple:
     from backend.core.audio_pipeline import clean_transcript_text
     from backend.core.segmenter import SpeechSegmenter
     from backend.core.stt_quality_guard import STTQualityGuard
+    from backend.services import diarization as diarization_service
     from backend.services import recording as recording_service
 
     fresh = load_settings()
@@ -227,7 +246,8 @@ def _transcribe_file(path: Path, meeting_id: str) -> tuple:
             text = clean_transcript_text(text, continues=getattr(chunk, "forced", False))
             if not text:
                 continue
-            _save_segment(meeting_id, text, start_sec, confidence, language)
+            seg_id = _save_segment(meeting_id, text, start_sec, confidence, language)
+            diarization_service.add(meeting_id, seg_id, chunk_audio)
             count += 1
         if not _cancel.is_set():
             processed_sec = pos / RATE
@@ -271,11 +291,13 @@ def _create_meeting(filename: str) -> str:
 def _save_segment(meeting_id, text, start_sec, confidence, language):
     session = get_session()
     try:
-        session.add(TranscriptSegment(
+        segment = TranscriptSegment(
             meeting_id=meeting_id, speaker_id=SPEAKER_ID, speaker_name=SPEAKER_NAME,
             text=text, timestamp=round(start_sec, 2), confidence=confidence, language=language,
-        ))
+        )
+        session.add(segment)
         session.commit()
+        return segment.id
     except Exception:
         session.rollback()
         raise

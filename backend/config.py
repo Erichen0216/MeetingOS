@@ -72,6 +72,11 @@ class Settings:
     correction_provider: str = field(default_factory=lambda: _env("CORRECTION_PROVIDER", "ollama"))
     correction_model: str = field(default_factory=lambda: _env("CORRECTION_MODEL", "qwen3.5:4b"))
 
+    # 會後自動分辨說話者（系統音訊 / 匯入檔案；services/diarization.py）
+    auto_diarization: bool = field(
+        default_factory=lambda: _env("AUTO_DIARIZATION", "True").lower() in ["true", "1", "yes"]
+    )
+
     # 音訊參數
     audio_sample_rate: int = 16000
     audio_chunk_duration_sec: float = 3.0  # 備用固定切片（語意切片啟用時不使用）
