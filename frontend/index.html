@@ -1383,7 +1383,9 @@ function handleWSMessage(data) {
     case 'transcript':
       if (data.after_meeting) {
         // 停止錄音後才轉出的（背景轉逐字稿）：只在畫面正顯示這一場時補上，不放進即時字幕
-        if (!recording && !startingRec && currentMeetingId === data.meeting_id) addTranscriptSegment(data.segment, data.meeting_id);
+        // 時間顯示會議中說這句的時間（與歷史會議相同），不是背景轉完的時間
+        if (!recording && !startingRec && currentMeetingId === data.meeting_id)
+          addTranscriptSegment({ ...data.segment, display_time: fmtClock(Math.floor(data.segment.timestamp || 0)) }, data.meeting_id);
         break;
       }
       if (data.segment.speaker_id != null) removePartials(data.segment.speaker_id);
@@ -1497,7 +1499,8 @@ function addTranscriptSegment(segment, meetingId, beforeEl) {
   const area = document.getElementById('transcriptArea');
   // 即時收到的段落顯示現在時間；重新整理後補回的段落顯示當時寫入的時間
   const now = segment.created_at ? new Date(segment.created_at) : new Date();
-  const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+  const timeStr = segment.display_time ||
+    `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
 
   const seg = document.createElement('div');
   seg.className = 'seg';
@@ -1963,7 +1966,7 @@ function applyLiveModeUI() {
     area.prepend(div);
   }
   document.getElementById('subtitleScroll').innerHTML =
-    '<div class="sub-line" style="justify-content:center;padding:12px"><span class="sub-text" style="color:rgba(255,255,255,0.3);font-size:13px"></span></div>';
+    '<div class="sub-line live-off-note" style="justify-content:center;padding:12px"><span class="sub-text" style="color:rgba(255,255,255,0.3);font-size:13px"></span></div>';
   document.querySelector('#subtitleScroll .sub-text').textContent = note;
 }
 
@@ -2035,7 +2038,7 @@ function stopRecord() {
   document.getElementById('pauseBtn').style.display = 'none';
   document.getElementById('stopBtn').style.display = 'none';
   document.getElementById('recStatusText').textContent = '尚未錄製';
-  document.querySelectorAll('#transcriptArea .live-off-note').forEach(el => el.remove());
+  document.querySelectorAll('#transcriptArea .live-off-note, #subtitleScroll .live-off-note').forEach(el => el.remove());
   toast('⏹ 錄製已停止，正在處理最後的語音並生成摘要...');
 
   // 先記下這場的會議 ID：等待停止期間若又開始新的一場，currentMeetingId 會被改掉
