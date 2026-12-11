@@ -389,18 +389,18 @@
   /* 暫定文字（還在說的這一句；說完後由正式文字取代） */
   .seg.partial .seg-text, .sub-line.partial .sub-text { opacity: 0.6; font-style: italic; }
   /* 檔案轉逐字稿的進度列 */
-  #ftBar {
+  #ftBar, #ptBar {
     position: fixed; left: 16px; bottom: 16px; z-index: 9600; max-width: 460px;   /* 高於「📁 檔案管理」（9500），低於設定視窗與提示訊息 */
     background: var(--bg-700); border: 1px solid var(--border); border-radius: 12px;
     padding: 10px 12px; box-shadow: 0 8px 30px rgba(0,0,0,0.4); font-size: 12px; color: var(--text-primary);
   }
-  #ftBar .ft-row { display: flex; align-items: center; gap: 8px; }
-  #ftBar .ft-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #ftBar .ft-sub { color: var(--text-muted); font-size: 11px; margin-top: 4px; }
-  #ftBar .ft-track { height: 4px; background: var(--bg-500); border-radius: 2px; margin-top: 6px; overflow: hidden; }
-  #ftBar .ft-fill { height: 100%; width: 0; background: var(--accent); transition: width 0.3s; }
-  #ftBar button { background: none; border: 1px solid var(--border); border-radius: 6px; color: var(--text-primary); font-size: 11px; padding: 2px 8px; cursor: pointer; flex-shrink: 0; }
-  #ftBar button.ft-primary { border-color: var(--accent); color: var(--accent); }
+  #ftBar .ft-row, #ptBar .ft-row { display: flex; align-items: center; gap: 8px; }
+  #ftBar .ft-text, #ptBar .ft-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ftBar .ft-sub, #ptBar .ft-sub { color: var(--text-muted); font-size: 11px; margin-top: 4px; }
+  #ftBar .ft-track, #ptBar .ft-track { height: 4px; background: var(--bg-500); border-radius: 2px; margin-top: 6px; overflow: hidden; }
+  #ftBar .ft-fill, #ptBar .ft-fill { height: 100%; width: 0; background: var(--accent); transition: width 0.3s; }
+  #ftBar button, #ptBar button { background: none; border: 1px solid var(--border); border-radius: 6px; color: var(--text-primary); font-size: 11px; padding: 2px 8px; cursor: pointer; flex-shrink: 0; }
+  #ftBar button.ft-primary, #ptBar button.ft-primary { border-color: var(--accent); color: var(--accent); }
   /* 編輯逐字稿：滑過一段時出現 ✏️ 🗑；雙擊文字也可以編輯 */
   .seg-text { flex: 1; min-width: 0; }
   .seg-actions { display: none; gap: 2px; flex-shrink: 0; align-self: flex-start; }
@@ -1381,6 +1381,11 @@ function scheduleReconnect() {
 function handleWSMessage(data) {
   switch (data.type) {
     case 'transcript':
+      if (data.after_meeting) {
+        // 停止錄音後才轉出的（背景轉逐字稿）：只在畫面正顯示這一場時補上，不放進即時字幕
+        if (!recording && !startingRec && currentMeetingId === data.meeting_id) addTranscriptSegment(data.segment, data.meeting_id);
+        break;
+      }
       if (data.segment.speaker_id != null) removePartials(data.segment.speaker_id);
       addSubtitleLine(data.segment);
       addTranscriptSegment(data.segment, data.meeting_id);
@@ -1412,6 +1417,9 @@ function handleWSMessage(data) {
       break;
     case 'diarization':
       onDiarization(data);
+      break;
+    case 'post_transcription':
+      onPostTranscription(data);
       break;
     case 'device_error':
       // 錄音中裝置被拔除 / 停用：這一軌已收不到聲音（另一軌仍繼續錄）
@@ -1593,6 +1601,7 @@ function updateTranscriptSegment(id, newText) {
 
 function onMeetingStart(data, restored) {
   currentMeetingId = data.meeting_id;
+  if (data.live !== undefined) liveMode = data.live !== false;
   // 自動更新 UI 狀態
   if (!recording) {
     systemRunning = true;
@@ -1624,6 +1633,7 @@ function onMeetingStart(data, restored) {
   // 清空字幕
   document.getElementById('subtitleScroll').innerHTML =
     '<div class="sub-line" style="justify-content:center;padding:12px"><span class="sub-text" style="color:rgba(255,255,255,0.3);font-size:13px">🎙 錄製中，等待語音...</span></div>';
+  applyLiveModeUI();
 }
 
 // 重新整理頁面（或畫面重新載入）時後端可能還在錄音：原本畫面變回「尚未錄製」，
@@ -1632,9 +1642,10 @@ async function restoreRecordingState() {
   const r = await fetch('/api/status').catch(() => null);
   if (!r || !r.ok) return;
   const st = await r.json();
+  if (st.post_transcription) onPostTranscription(st.post_transcription);
   if (!st.current_meeting_id || st.recording_state === 'idle' || recording) return;
   const mid = st.current_meeting_id;
-  onMeetingStart({ meeting_id: mid }, true);
+  onMeetingStart({ meeting_id: mid, live: st.live_transcription !== false }, true);
   seconds = Math.floor(st.elapsed_sec || 0);
   document.getElementById('recTimer').textContent = fmtClock(seconds);
   if (st.recording_state === 'paused') applyPausedUI(true);
@@ -1925,6 +1936,7 @@ async function startLocalRecInner() {
       return;
     }
     currentMeetingId = d.meeting_id;
+    liveMode = d.live !== false;
   } catch (e) {
     toast('❌ 錄製失敗：' + e.message, 'error');
     return;
@@ -1933,7 +1945,26 @@ async function startLocalRecInner() {
   }
 
   toggleRecord();
-  document.getElementById('recStatusText').textContent = '錄製中 (本機)';
+  document.getElementById('recStatusText').textContent = liveMode ? '錄製中 (本機)' : '錄製中（會後轉逐字稿）';
+  applyLiveModeUI();
+}
+
+// 關閉「即時字幕」時：開會期間只錄音，停止後才在背景轉逐字稿
+let liveMode = true;
+function applyLiveModeUI() {
+  if (liveMode) return;
+  const note = '🎙 只錄音中：停止錄音後才轉成逐字稿（設定中的「即時字幕」已關閉）';
+  const area = document.getElementById('transcriptArea');
+  if (!area.querySelector('.live-off-note')) {
+    const div = document.createElement('div');
+    div.className = 'live-off-note';
+    div.style.cssText = 'text-align:center;color:var(--text-muted);font-size:12px;padding:16px';
+    div.textContent = note;
+    area.prepend(div);
+  }
+  document.getElementById('subtitleScroll').innerHTML =
+    '<div class="sub-line" style="justify-content:center;padding:12px"><span class="sub-text" style="color:rgba(255,255,255,0.3);font-size:13px"></span></div>';
+  document.querySelector('#subtitleScroll .sub-text').textContent = note;
 }
 
 // 本機時間的檔名用時間戳，格式與後端匯出檔一致：20261201_164040
@@ -1967,7 +1998,7 @@ function applyPausedUI(isPaused) {
   const dot = document.getElementById('recDot');
   btn.textContent = isPaused ? '▶ 繼續' : '⏸ 暫停';
   dot.style.animation = isPaused ? 'none' : '';
-  document.getElementById('recStatusText').textContent = isPaused ? '已暫停' : '錄製中';
+  document.getElementById('recStatusText').textContent = isPaused ? '已暫停' : (liveMode ? '錄製中' : '錄製中（會後轉逐字稿）');
 }
 
 let pauseRequestPending = false;
@@ -1991,7 +2022,7 @@ async function togglePause() {
   }
 }
 
-let stoppingRec = false;   // 停止請求進行中：後端要轉完最後一段（最多約 1 分鐘）再匯出
+let stoppingRec = false;   // 停止請求進行中：後端要轉完最後一段（最多約 20 秒，其餘改在背景轉）再匯出
 function stopRecord() {
   recording = false; paused = false;
   stoppingRec = true;
@@ -2004,6 +2035,7 @@ function stopRecord() {
   document.getElementById('pauseBtn').style.display = 'none';
   document.getElementById('stopBtn').style.display = 'none';
   document.getElementById('recStatusText').textContent = '尚未錄製';
+  document.querySelectorAll('#transcriptArea .live-off-note').forEach(el => el.remove());
   toast('⏹ 錄製已停止，正在處理最後的語音並生成摘要...');
 
   // 先記下這場的會議 ID：等待停止期間若又開始新的一場，currentMeetingId 會被改掉
@@ -2024,6 +2056,13 @@ function stopRecord() {
         return;
       }
       stoppedId = d.meeting_id || null;
+      if (d.pending && stoppedId) {
+        // 還有語音沒轉完（只錄音模式，或電腦跟不上）：在背景轉，轉完才自動匯出（見 onPostTranscription）
+        exportWhenTranscribed.add(stoppedId);
+        toast('⏳ 還有 ' + d.pending + ' 句語音在背景轉成逐字稿，轉完會自動匯出');
+        stoppingRec = false;
+        return;
+      }
     } catch (e) {
       // 停止失敗也照樣嘗試匯出已有的內容
     }
@@ -2165,6 +2204,57 @@ function onDiarization(data) {
   }
 }
 
+// 停止錄音後在背景轉逐字稿（只錄音模式，或電腦跟不上時剩下的語音）：顯示進度，轉完自動匯出
+const exportWhenTranscribed = new Set();
+function ptBar() {
+  let bar = document.getElementById('ptBar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'ptBar';
+    bar.innerHTML = '<div class="ft-row"><span class="ft-text"></span></div>' +
+      '<div class="ft-sub"></div><div class="ft-track"><div class="ft-fill"></div></div>';
+    document.body.appendChild(bar);
+  }
+  // 檔案轉錄的進度列也在左下角：疊在它上面
+  const ft = document.getElementById('ftBar');
+  bar.style.bottom = (ft ? ft.offsetHeight + 28 : 16) + 'px';
+  return bar;
+}
+
+function closePtBar() {
+  const bar = document.getElementById('ptBar');
+  if (bar) bar.remove();
+}
+
+function onPostTranscription(d) {
+  if (['running', 'waiting', 'loading'].includes(d.state)) {
+    const bar = ptBar();
+    const done = d.done || 0, total = d.total || 0;
+    const pct = total ? Math.min(100, Math.floor(done / total * 100)) : 0;
+    const waiting = d.state === 'waiting';
+    bar.querySelector('.ft-text').textContent = waiting ? '⏸ 背景轉逐字稿暫停中' : '📝 背景轉逐字稿 ' + pct + '%';
+    bar.querySelector('.ft-sub').textContent = waiting
+      ? '錄音中，停止錄音後會自動繼續（' + done + ' / ' + total + ' 句）'
+      : '已完成 ' + done + ' / ' + total + ' 句・可以繼續使用或關閉程式，下次開啟會接著轉';
+    bar.querySelector('.ft-fill').style.width = pct + '%';
+  } else if (d.state === 'done') {
+    closePtBar();
+    refreshMeetingList();
+    if (document.getElementById('historyPanel')) renderHistoryList();
+    if (!d.segments) {
+      exportWhenTranscribed.delete(d.meeting_id);
+      if (currentMeetingId === d.meeting_id && !recording) currentMeetingId = null;
+      toast('ℹ️ 背景轉逐字稿完成，但沒有辨識到語音，未保留這場會議');
+    } else {
+      toast('✅ 背景轉逐字稿完成（' + d.segments + ' 段）', 'success');
+      if (exportWhenTranscribed.delete(d.meeting_id)) autoExportMeeting(d.meeting_id);
+    }
+  } else if (d.state === 'failed') {
+    closePtBar();
+    toast('⚠️ ' + (d.message || '背景轉逐字稿失敗'), 'error');
+  }
+}
+
 // 把後端回傳的段落內容套用到逐字稿與字幕（同一段可能同時出現在兩處）
 function applySegmentUpdate(s) {
   document.querySelectorAll('.seg[data-id="' + s.id + '"]').forEach(el => {
@@ -2234,7 +2324,7 @@ async function loadMeetingHistory(meetingId) {
     const td = await tr.json();
 
     if (!td.segments || td.segments.length === 0) {
-      toast('⚠️ 這場會議沒有轉錄內容', 'error');
+      toast(meeting.status === 'processing' ? '⏳ 這場會議還在背景轉成逐字稿，請稍候再開啟' : '⚠️ 這場會議沒有轉錄內容', 'error');
       return;
     }
 
@@ -3625,6 +3715,15 @@ async function deleteFile(type, name) {
   </div>
 
   <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
+    <label style="font-size:11px;color:var(--accent);font-weight:600;text-transform:uppercase;letter-spacing:1px">📝 即時字幕</label>
+    <div style="display:flex;gap:8px;margin-top:6px;align-items:center">
+      <input type="checkbox" id="sLiveTranscription" style="accent-color:var(--accent);width:16px;height:16px;">
+      <label for="sLiveTranscription" style="font-size:13px;color:var(--text-primary);">錄音時邊錄邊轉逐字稿</label>
+    </div>
+    <div style="font-size:10px;color:var(--text-muted);margin-top:4px">關閉後，開會期間只錄音，停止錄音後才在背景轉成逐字稿：開會時幾乎不佔電腦資源，視訊會議不會因此卡頓。適合較舊或較慢的電腦（例如同時開視訊會議時字幕明顯落後）。轉逐字稿需要一段時間，電腦越慢越久；期間可以關閉程式，下次開啟會接著轉。錄音期間會暫存語音（一小時約 230 MB），轉完即刪除。下次開始錄音時生效</div>
+  </div>
+
+  <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
     <label style="font-size:11px;color:var(--accent);font-weight:600;text-transform:uppercase;letter-spacing:1px">👥 分辨說話者</label>
     <div style="display:flex;gap:8px;margin-top:6px;align-items:center">
       <input type="checkbox" id="sAutoDiarization" style="accent-color:var(--accent);width:16px;height:16px;">
@@ -3758,6 +3857,7 @@ async function loadModalSettings() {
     document.getElementById('sMaxChunkSec').value = d.max_chunk_duration_sec || 20.0;
     document.getElementById('sEnableCorrection').checked = d.enable_correction !== false;
     document.getElementById('sAutoDiarization').checked = d.auto_diarization !== false;
+    document.getElementById('sLiveTranscription').checked = d.live_transcription !== false;
     document.getElementById('sCorrectionModel').value = d.correction_model || 'qwen3.5:4b';
     onProviderChange();
 
@@ -3852,6 +3952,7 @@ async function saveModalSettings() {
     max_chunk_duration_sec: parseFloat(document.getElementById('sMaxChunkSec').value),
     enable_correction: document.getElementById('sEnableCorrection').checked,
     auto_diarization: document.getElementById('sAutoDiarization').checked,
+    live_transcription: document.getElementById('sLiveTranscription').checked,
     correction_model: document.getElementById('sCorrectionModel').value,
     mic_device_index: parseInt(document.getElementById('sMicDev').value),
     loopback_device_index: parseInt(document.getElementById('sLoopbackDev').value),

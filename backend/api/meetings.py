@@ -86,6 +86,10 @@ async def delete_meeting(meeting_id: str):
         raise HTTPException(status_code=409, detail="這場會議正在錄音，請先停止錄音")
     if meeting_id == file_transcription.active_meeting_id():
         raise HTTPException(status_code=409, detail="這場會議正在由檔案轉成逐字稿，請等它完成或取消後再刪除")
+    # 停止錄音後還在背景轉的：先放棄（之後轉好的句子不再寫入），再刪除資料列。
+    # 順序反過來時，刪除進行中背景轉錄仍可能寫入一句，留下沒有會議的段落
+    from backend.services import post_transcription
+    post_transcription.discard(meeting_id)
     if not await run_in_threadpool(_delete_meeting_rows, meeting_id):
         raise HTTPException(status_code=404, detail="找不到這場會議")
     from backend.services import diarization as diarization_service

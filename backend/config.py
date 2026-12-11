@@ -77,6 +77,12 @@ class Settings:
         default_factory=lambda: _env("AUTO_DIARIZATION", "True").lower() in ["true", "1", "yes"]
     )
 
+    # 即時字幕：錄音中邊錄邊轉逐字稿。關閉時開會期間只錄音，停止後才在背景轉
+    # （services/post_transcription.py；給跑不動即時轉錄的電腦用）
+    live_transcription: bool = field(
+        default_factory=lambda: _env("LIVE_TRANSCRIPTION", "True").lower() in ["true", "1", "yes"]
+    )
+
     # 音訊參數
     audio_sample_rate: int = 16000
     audio_chunk_duration_sec: float = 3.0  # 備用固定切片（語意切片啟用時不使用）

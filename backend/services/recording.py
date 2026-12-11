@@ -9,6 +9,7 @@
 """
 
 import asyncio
+import copy
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -20,6 +21,7 @@ from backend.core.audio_pipeline import AudioPipeline, PartialTranscript, Transc
 from backend.core.local_audio import LocalAudioCapture
 from backend.api import transcript as transcript_api
 from backend.services import diarization as diarization_service
+from backend.services import post_transcription
 
 logger = logging.getLogger("meetingos")
 
@@ -35,20 +37,27 @@ SYSTEM_SPEAKER_ID = "local_system"   # on_local_audio_chunk：f"local_{track}"
 # ── 回調函數 ──────────────────────────
 
 async def on_transcript(result: TranscriptResult):
-    """
-    Audio Pipeline 輸出回調：
-    1. 存入 DB
-    2. 廣播到 WebSocket
-    """
-    global current_meeting_id
+    """Audio Pipeline 輸出回調（錄音中即時轉錄）"""
     if not current_meeting_id:
         return
+    await save_transcript(current_meeting_id, result)
 
+
+async def save_transcript(meeting_id: str, result: TranscriptResult, after_meeting: bool = False):
+    """
+    一句轉好的逐字稿：
+    1. 存入 DB
+    2. 廣播到 WebSocket
+    3. 建立檢索索引、AI 校正（背景）
+
+    after_meeting：停止錄音後才轉的（services/post_transcription.py）；畫面不放進即時字幕
+    會議 ID 由呼叫端傳入：停止錄音後 current_meeting_id 會被清除（或換成下一場）
+    """
     # DB 寫入
     session = get_session()
     try:
         segment = TranscriptSegment(
-            meeting_id=current_meeting_id,
+            meeting_id=meeting_id,
             speaker_id=str(result.speaker_id),
             speaker_name=result.speaker_name,
             text=result.text,
@@ -69,12 +78,13 @@ async def on_transcript(result: TranscriptResult):
 
     # 對方那一軌的語句暫存起來，停止錄音後分辨說話者（麥克風那一軌就是「我」）
     if result.speaker_id == SYSTEM_SPEAKER_ID and result.audio is not None:
-        diarization_service.add(current_meeting_id, seg_id, result.audio)
+        diarization_service.add(meeting_id, seg_id, result.audio)
 
     # WebSocket 廣播
     await transcript_api.broadcast_transcript({
         "type": "transcript",
-        "meeting_id": current_meeting_id,
+        "meeting_id": meeting_id,
+        "after_meeting": after_meeting,
         "segment": {
             "id": seg_id,
             "speaker_id": str(result.speaker_id),
@@ -90,7 +100,7 @@ async def on_transcript(result: TranscriptResult):
 
     # 每次讀取最新設定：在設定視窗開啟 / 關閉 AI 校正後立即生效，不必重啟
     if load_settings().enable_correction:
-        task = asyncio.create_task(_async_correct_transcript(seg_id, current_meeting_id, result.text))
+        task = asyncio.create_task(_async_correct_transcript(seg_id, meeting_id, result.text))
         _pending_corrections.add(task)
         task.add_done_callback(_pending_corrections.discard)
 
@@ -229,26 +239,36 @@ def recover_unfinished_meetings() -> int:
     """啟動時收尾上次沒有正常停止的會議（程式當機、被強制結束、關機）。
 
     這些會議在資料庫裡永遠停在「錄音中 / 暫停」；改為完成，時長以最後一段逐字稿估計。
+    還有語音沒轉完（會後轉錄的暫存檔還在）的會議改為 processing，啟動後由
+    post_transcription.resume_leftovers() 接著轉，轉完才標記完成。
     只在啟動時呼叫（此時本程式不可能正在錄音）。回傳收尾的會議數。
     """
     from sqlalchemy import func
     session = get_session()
     try:
-        # processing：檔案轉錄途中程式被關閉（見 file_transcription.py）
+        # processing：檔案轉錄、會後轉錄途中程式被關閉（見 file_transcription.py、post_transcription.py）
         stale = session.query(Meeting).filter(Meeting.status.in_(["recording", "paused", "processing"])).all()
         global recovered_meeting_ids
         recovered_meeting_ids = []
         for meeting in stale:
             last_ts = (session.query(func.max(TranscriptSegment.timestamp))
                        .filter(TranscriptSegment.meeting_id == meeting.id).scalar())
-            if last_ts is None:
+            pending = post_transcription.has_spool(meeting.id)
+            if last_ts is None and not pending:
                 # 一段逐字稿都沒有（剛開始就當機、檔案轉錄還沒轉出任何一段）：不留下空會議
                 session.delete(meeting)
                 continue
-            recovered_meeting_ids.append(meeting.id)
-            meeting.status = "completed"
             if last_ts is not None:
-                meeting.duration_sec = round(float(last_ts), 1)
+                recovered_meeting_ids.append(meeting.id)
+            if pending:
+                meeting.status = "processing"
+                if meeting.stopped_at:          # 已正常停止，只是還沒轉完：時長已是實際錄音時間
+                    continue
+                end = max(float(last_ts or 0.0), post_transcription.spool_end(meeting.id))
+            else:
+                meeting.status = "completed"
+                end = float(last_ts)
+            meeting.duration_sec = round(end, 1)
             if meeting.started_at and not meeting.stopped_at:
                 meeting.stopped_at = meeting.started_at + timedelta(seconds=meeting.duration_sec or 0)
         session.commit()
@@ -292,6 +312,17 @@ def prepare_transcriber(fresh) -> None:
     warmup_vad()
 
 
+def prepare_capture_only(fresh) -> None:
+    """（背景執行緒）不即時轉錄（只錄音）：只需要人聲偵測模型（切段用），不載入語音模型"""
+    from backend.core.segmenter import warmup_vad
+    warmup_vad()
+
+
+# 停止錄音時最多等多久讓剩下的語音轉完；超過就改在背景接著轉（post_transcription.py），不丟棄。
+# 一般電腦停止時只剩最後一兩句，幾秒內就轉完；只有跟不上講話速度的電腦會超過
+STOP_DRAIN_SEC = 20.0
+
+
 # 開始 / 停止互斥：
 # - 防止「載入模型中」時重複按開始，建立兩場會議
 # - 停止時要等最後一段語音轉錄完（數秒），期間若又按開始，新的一場必須等上一場收尾完成
@@ -317,10 +348,12 @@ async def _start_local_recording(body: dict = None) -> dict:
     # 避免期間整個後端（含 /api/status、WebSocket）停止回應
     # 專有名詞提示在設定面板修改後，下次開始錄音即生效（不必重啟）
     # 語言、語音辨識模式（模型 / 裝置 / 精度）同樣下次開始錄音即生效：設定變了就重新載入模型
+    # 關閉「即時字幕」：開會期間只錄音，停止後才在背景轉（不佔 CPU，適合較慢的電腦）
     fresh = load_settings()
+    live = fresh.live_transcription
     loop = asyncio.get_event_loop()
     try:
-        await loop.run_in_executor(None, prepare_transcriber, fresh)
+        await loop.run_in_executor(None, prepare_transcriber if live else prepare_capture_only, fresh)
     except Exception as e:
         logger.error(f"Failed to load Whisper model: {e}")
         return {"error": "語音模型載入失敗，請確認設定中的 Whisper 模型與運算裝置（詳細原因見後端 log）", "ok": False}
@@ -347,7 +380,7 @@ async def _start_local_recording(body: dict = None) -> dict:
         session.close()
 
     # 啟動 Audio Pipeline（模型已在上方載入，這裡不會阻塞）
-    audio_pipeline.start(loop)
+    audio_pipeline.start(loop, spool=None if live else post_transcription.writer(current_meeting_id))
 
     # 啟動本機錄音
     fresh_settings = load_settings()
@@ -393,6 +426,7 @@ async def _start_local_recording(body: dict = None) -> dict:
         local_audio = None
         await audio_pipeline.stop(drain=False)  # 開始失敗：沒有要處理的片段
         diarization_service.discard(current_meeting_id)
+        post_transcription.discard(current_meeting_id)
         session = get_session()
         try:
             meeting = session.get(Meeting, current_meeting_id)
@@ -412,10 +446,17 @@ async def _start_local_recording(body: dict = None) -> dict:
         "meeting_id": current_meeting_id,
         "channel_name": "本機錄音",
         "members": {},
+        "live": live,
     })
 
-    logger.info(f"Local recording started. Meeting: {current_meeting_id}")
-    return {"ok": True, "meeting_id": current_meeting_id, "devices": opened}
+    logger.info(f"Local recording started ({'live' if live else 'transcribe after the meeting'}). "
+                f"Meeting: {current_meeting_id}")
+    return {"ok": True, "meeting_id": current_meeting_id, "devices": opened, "live": live}
+
+
+def is_live() -> bool:
+    """這場錄音是否即時轉錄（關閉即時字幕時為 False）"""
+    return bool(audio_pipeline) and getattr(audio_pipeline, "spool", None) is None
 
 
 def _set_meeting_status(meeting_id: str, status: str):
@@ -493,8 +534,21 @@ async def _stop_local_recording() -> dict:
     # 會議時長 = 實際錄音時間（不含暫停，與前端計時器一致）
     active_sec = audio_pipeline.elapsed() if audio_pipeline else None
 
+    # 先轉錄完最後一段語音再停止；電腦跟不上、等太久時，剩下的改在背景接著轉（不丟棄）
+    leftovers = []
+    echo_seed = None
     if audio_pipeline:
-        await audio_pipeline.stop(drain=True)  # 先轉錄完最後一段語音再停止
+        leftovers = await audio_pipeline.stop(drain=True, drain_timeout=STOP_DRAIN_SEC)
+    if leftovers and current_meeting_id:
+        echo_seed = copy.deepcopy(audio_pipeline.echo_filter)   # 接著轉時延續回音過濾
+        try:
+            await asyncio.get_running_loop().run_in_executor(
+                None, post_transcription.add_items, current_meeting_id, leftovers)
+        except Exception:
+            logger.exception(f"Failed to keep {len(leftovers)} untranscribed segment(s)")
+    # 還沒轉的句數：關閉即時字幕時是整場，開著時是上面交棒的部分
+    pending = (await asyncio.get_running_loop().run_in_executor(
+        None, post_transcription.remaining, current_meeting_id)) if current_meeting_id else 0
 
     # AI 校正開啟時：等進行中的校正完成，停止後立刻匯出的才是校正後的文字
     if _pending_corrections:
@@ -511,14 +565,15 @@ async def _stop_local_recording() -> dict:
             meeting = session.get(Meeting, current_meeting_id)
             segments = (session.query(TranscriptSegment)
                         .filter(TranscriptSegment.meeting_id == current_meeting_id).count())
-            if meeting and segments == 0:
+            if meeting and segments == 0 and not pending:
                 # 沒有任何逐字稿（開始後立刻停止、全程沒人說話）：不留下空會議
                 session.delete(meeting)
                 session.commit()
                 empty = True
                 meeting = None
             if meeting:
-                meeting.status = "completed"
+                # 還有語音沒轉完：轉完才標記完成（post_transcription._finalize）
+                meeting.status = "processing" if pending else "completed"
                 meeting.stopped_at = datetime.utcnow()
                 if active_sec is not None:
                     meeting.duration_sec = round(active_sec, 1)
@@ -537,8 +592,15 @@ async def _stop_local_recording() -> dict:
 
     if empty:
         diarization_service.discard(meeting_id)
+        post_transcription.discard(meeting_id)
         logger.info(f"Local recording stopped with no segments; empty meeting {meeting_id} removed.")
         return {"ok": True, "meeting_id": None, "empty": True}
+    if meeting_id and pending:
+        # 轉完後才分辨說話者（post_transcription 會呼叫 diarization_service.finish）
+        post_transcription.schedule(meeting_id, echo_seed)
+        logger.info(f"Local recording stopped; {pending} segment(s) will be transcribed in the background. "
+                    f"Meeting: {meeting_id}")
+        return {"ok": True, "meeting_id": meeting_id, "pending": pending}
     if meeting_id:
         diarization_service.finish(meeting_id, diarization_service.LIVE_DEFAULT_NAME)
     logger.info(f"Local recording stopped. Meeting: {meeting_id}")

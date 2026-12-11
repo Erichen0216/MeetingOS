@@ -442,13 +442,18 @@ class AudioPipeline:
         pipeline.stop()
     """
 
-    def __init__(self, settings: Settings, 
+    def __init__(self, settings: Settings,
                  on_transcript: Optional[Callable] = None,
-                 on_partial: Optional[Callable] = None):
+                 on_partial: Optional[Callable] = None,
+                 transcriber: Optional["WhisperTranscriber"] = None):
         self.settings = settings
         self.on_transcript = on_transcript  # async callback(TranscriptResult)
         self.on_partial = on_partial        # async callback(PartialTranscript)；None = 不做暫定文字
-        self.transcriber = WhisperTranscriber(settings)
+        # transcriber：共用另一條管線的模型（會後轉錄與即時錄音共用同一份，不重複載入）
+        self.transcriber = transcriber or WhisperTranscriber(settings)
+        # 不即時轉錄（只錄音）時：說完的語句交給它存到硬碟，停止後才轉（services/post_transcription.py）
+        self.spool: Optional[Callable] = None
+        self._inflight = None               # worker 正在轉錄、還沒存下的語句（停止時交棒用）
         self.quality_guard = STTQualityGuard()
         self.echo_filter = EchoFilter()
         self._running = False
@@ -467,9 +472,16 @@ class AudioPipeline:
         self._partial_rest_until = 0.0   # time.monotonic()：休息到這個時間才算下一份暫定文字
         self._partial_timer: Optional[asyncio.TimerHandle] = None
 
-    def start(self, loop: Optional[asyncio.AbstractEventLoop] = None):
-        """啟動管線"""
-        self.transcriber.load()
+    def start(self, loop: Optional[asyncio.AbstractEventLoop] = None, spool: Optional[Callable] = None):
+        """啟動管線
+
+        spool：不即時轉錄（只錄音）。說完的語句交給 spool(語句) 存起來，不轉錄、不做暫定文字，
+            也不載入語音模型（開會期間不佔 CPU 與記憶體）。
+        """
+        self.spool = spool
+        self._inflight = None
+        if spool is None:
+            self.transcriber.load()
         self._running = True
         self._meeting_start_time = time.time()
         self._paused_total = 0.0
@@ -490,15 +502,19 @@ class AudioPipeline:
         self._worker_task = self._loop.create_task(self._worker())
         logger.info("AudioPipeline started.")
 
-    async def stop(self, drain: bool = True, drain_timeout: float = 60.0):
-        """停止管線
+    async def stop(self, drain: bool = True, drain_timeout: float = 60.0) -> list:
+        """停止管線。回傳還沒轉錄的語句（只有等候逾時才會有；其餘情況為空串列）
 
         drain=True（停止錄音）：先把佇列中剩下的片段轉錄完再停止。
             收音模組停止時才送出的最後一段語音也在佇列裡，若直接取消 worker，
             會議的最後一句就會遺失。
-        drain=False（關閉程式）：立即停止。
+            等了 drain_timeout 秒還沒轉完（電腦跟不上講話速度，佇列累積了很多句）：不再等，
+            剩下的語句（含正在轉錄的那一句）回傳給呼叫端在背景接著轉。原本直接丟棄，
+            實測低階電腦 23 句只留下 13～14 句。
+        drain=False（關閉程式、開始失敗）：立即停止，不回傳。
         """
         task = self._worker_task
+        timed_out = False
         if task and not task.done() and drain and self._loop:
             # 終止記號用 call_soon 排入：與 push_chunk 的 call_soon_threadsafe 走同一個
             # 先進先出佇列，保證排在收音模組停止時送出的最後片段之後
@@ -506,7 +522,7 @@ class AudioPipeline:
             try:
                 await asyncio.wait_for(asyncio.shield(task), timeout=drain_timeout)
             except asyncio.TimeoutError:
-                logger.warning(f"Pipeline drain timed out after {drain_timeout}s; remaining chunks dropped.")
+                timed_out = True
             except asyncio.CancelledError:
                 pass
         self._running = False
@@ -519,7 +535,31 @@ class AudioPipeline:
         if self._partial_timer:
             self._partial_timer.cancel()
             self._partial_timer = None
+        leftovers = self._take_leftovers() if timed_out else []
+        self._inflight = None
+        if timed_out:
+            logger.warning(f"Pipeline drain timed out after {drain_timeout}s; "
+                           f"{len(leftovers)} chunk(s) handed over to be transcribed in the background.")
         logger.info("AudioPipeline stopped.")
+        return leftovers
+
+    def _take_leftovers(self) -> list:
+        """取出還沒轉錄的正式語句（依原本順序）：正在轉錄的那一句排第一"""
+        items = [self._inflight] if self._inflight is not None else []
+        while not self._queue.empty():
+            item = self._queue.get_nowait()
+            if item is not _STOP and item is not _PARTIAL:
+                items.append(item)
+        self._finals_waiting = 0
+        self._partials.clear()
+        return items
+
+    async def transcribe_item(self, item) -> bool:
+        """轉錄一句已切好的語句並回調（會後轉錄用，不經過佇列）。回傳是否產生了正式文字"""
+        self._loop = asyncio.get_running_loop()
+        audio, speaker_id, speaker_name, timestamp, *rest = item
+        return await self._handle_final(audio, speaker_id, speaker_name, timestamp,
+                                        continues=bool(rest and rest[0]))
 
     # ── 暫停 / 會議時間 ─────────────────
     # 會議時間軸扣除暫停期間（與前端計時器一致：暫停時計時器停止）
@@ -568,7 +608,7 @@ class AudioPipeline:
         暫定文字優先順序低於正式語句：佇列中有正式語句時先不處理；
         同一位說話者只保留最新一份，處理不及的舊片段直接丟棄。
         """
-        if not self._running or self.on_partial is None:
+        if not self._running or self.on_partial is None or self.spool is not None:
             return
         try:
             if self._loop and self._loop.is_running():
@@ -580,6 +620,12 @@ class AudioPipeline:
             logger.warning(f"Failed to push partial: {e}")
 
     def _enqueue_final(self, item):
+        if self.spool is not None:
+            try:
+                self.spool(item)
+            except Exception as e:
+                logger.error(f"Failed to keep speech for transcription after the meeting: {type(e).__name__}")
+            return
         speaker_id = item[1]
         self._final_seq[speaker_id] = self._final_seq.get(speaker_id, 0) + 1
         self._finals_waiting += 1
@@ -627,8 +673,10 @@ class AudioPipeline:
 
             self._finals_waiting -= 1
             audio, speaker_id, speaker_name, timestamp, *rest = item  # timestamp：會議時間（秒，不含暫停）
+            self._inflight = item
             emitted = await self._handle_final(audio, speaker_id, speaker_name, timestamp,
                                                continues=bool(rest and rest[0]))
+            self._inflight = None
             if emitted:
                 self._partial_shown.discard(speaker_id)   # 畫面收到正式文字時會一併移除暫定文字
             elif speaker_id in self._partial_shown:
@@ -693,6 +741,8 @@ class AudioPipeline:
         except Exception as e:
             logger.error(f"Transcription error: {e}")
             return False
+        # 已轉錄完：之後停止交棒時不必重轉這一句（下面的存檔不會被中斷，見 shield）
+        self._inflight = None
 
         if not text or len(text.strip()) < 1:
             return False
@@ -737,7 +787,8 @@ class AudioPipeline:
         # 回調
         if self.on_transcript:
             try:
-                await self.on_transcript(result)
+                # shield：停止時等候逾時會取消 worker；已轉好的這句仍要存完（存檔、廣播、索引）
+                await asyncio.shield(self.on_transcript(result))
             except Exception as e:
                 logger.error(f"Transcript callback error: {e}")
         return True

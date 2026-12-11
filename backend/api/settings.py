@@ -56,6 +56,8 @@ class SettingsResponse(BaseModel):
 
     # 會後自動分辨說話者
     auto_diarization: bool
+    # 即時字幕（關閉：會後才轉逐字稿）
+    live_transcription: bool
 
     # 本機錄音
     mic_device_index: int
@@ -103,6 +105,7 @@ class SettingsUpdate(BaseModel):
     correction_model: Optional[str] = None
 
     auto_diarization: Optional[bool] = None
+    live_transcription: Optional[bool] = None
 
     # 本機錄音
     mic_device_index: Optional[int] = None
@@ -216,6 +219,7 @@ async def get_settings():
         correction_provider=s.correction_provider,
         correction_model=s.correction_model,
         auto_diarization=s.auto_diarization,
+        live_transcription=s.live_transcription,
 
         mic_device_index=s.mic_device_index,
         loopback_device_index=s.loopback_device_index,
@@ -267,6 +271,7 @@ async def update_settings(update: SettingsUpdate):
         "correction_provider": "CORRECTION_PROVIDER",
         "correction_model": "CORRECTION_MODEL",
         "auto_diarization": "AUTO_DIARIZATION",
+        "live_transcription": "LIVE_TRANSCRIPTION",
 
         "mic_device_index": "MIC_DEVICE_INDEX",
         "loopback_device_index": "LOOPBACK_DEVICE_INDEX",

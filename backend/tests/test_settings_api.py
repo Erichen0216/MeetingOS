@@ -16,6 +16,7 @@ MANAGED_KEYS = [
     "LLM_PROVIDER", "LLM_API_KEY", "LLM_MODEL", "LLM_BASE_URL",
     "WHISPER_MODEL", "WHISPER_DEVICE", "WHISPER_COMPUTE_TYPE", "WHISPER_LANGUAGE", "WHISPER_INITIAL_PROMPT",
     "ENABLE_CORRECTION", "CORRECTION_PROVIDER", "CORRECTION_MODEL", "AUTO_DIARIZATION",
+    "LIVE_TRANSCRIPTION",
     "SILENCE_THRESHOLD_SEC", "MAX_CHUNK_DURATION_SEC",
     "MIC_DEVICE_INDEX", "LOOPBACK_DEVICE_INDEX", "MY_SPEAKER_NAME", "SETUP_COMPLETED", "ASR_SETUP_COMPLETED",
 ]
@@ -42,6 +43,7 @@ def test_fresh_install_defaults(isolated):
     assert d["llm_api_key"] == "" and d["llm_api_key_set"] is False
     assert d["enable_correction"] is False
     assert d["auto_diarization"] is True
+    assert d["live_transcription"] is True          # 即時字幕預設開啟
     assert d["setup_completed"] is False
 
 
@@ -51,6 +53,14 @@ def test_auto_diarization_can_be_turned_off(isolated):
     assert client.get("/api/settings").json()["auto_diarization"] is False
     assert "AUTO_DIARIZATION=False" in env_file.read_text(encoding="utf-8").splitlines()
     assert config.load_settings().auto_diarization is False
+
+
+def test_live_transcription_can_be_turned_off(isolated):
+    client, env_file = isolated
+    client.put("/api/settings", json={"live_transcription": False})
+    assert client.get("/api/settings").json()["live_transcription"] is False
+    assert "LIVE_TRANSCRIPTION=False" in env_file.read_text(encoding="utf-8").splitlines()
+    assert config.load_settings().live_transcription is False
 
 
 def test_get_matches_runtime_settings(isolated):

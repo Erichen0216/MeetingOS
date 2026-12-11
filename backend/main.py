@@ -25,6 +25,7 @@ from backend.config import PROJECT_ROOT
 from backend.db.database import init_db
 from backend.services import recording as recording_service
 from backend.services import diarization as diarization_service
+from backend.services import post_transcription as post_transcription_service
 from backend.api import meetings as meetings_api
 from backend.api import transcript as transcript_api
 from backend.api import files as files_api
@@ -64,17 +65,21 @@ async def lifespan(app: FastAPI):
     # 上次當機 / 被強制結束時沒有收尾的會議（永遠停在「錄音中」）
     recording_service.recover_unfinished_meetings()
     recording_service.index_recovered_meetings(recording_service.recovered_meeting_ids)
-    # 上次分析完成前被關閉：接著分辨說話者
-    diarization_service.resume_leftovers()
 
     # 初始化 Audio Pipeline
     recording_service.init_pipeline()
+
+    # 上次轉完前被關閉：接著在背景轉逐字稿（共用上面建立的語音模型）
+    post_transcription_service.resume_leftovers()
+    # 上次分析完成前被關閉：接著分辨說話者（還在等轉逐字稿的會議，轉完才分析）
+    diarization_service.resume_leftovers()
 
     yield  # App is running
 
     # Shutdown
     logger.info("Shutting down...")
     file_transcription_service.shutdown()
+    post_transcription_service.shutdown()
     await recording_service.shutdown_pipeline()
 
 

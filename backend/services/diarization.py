@@ -127,8 +127,11 @@ def resume_leftovers() -> int:
         return 0
     enabled = load_settings().auto_diarization and diarization.available()
     count = 0
+    from backend.services import post_transcription
     for path in folder.glob("*.pcm"):
         meeting_id = path.stem
+        if post_transcription.is_pending(meeting_id):
+            continue                            # 還在背景轉逐字稿：轉完時才分析（post_transcription._process）
         session = get_session()
         try:
             meeting = session.get(Meeting, meeting_id) if _ID_RE.match(meeting_id) else None

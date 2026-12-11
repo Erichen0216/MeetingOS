@@ -4,6 +4,7 @@
 
 from fastapi import APIRouter
 
+from backend.services import post_transcription
 from backend.services import recording as recording_service
 
 router = APIRouter()
@@ -22,6 +23,10 @@ async def system_status():
         # 這場已錄的秒數（不含暫停）：重新整理頁面時恢復計時
         "elapsed_sec": (round(recording_service.audio_pipeline.elapsed(), 1)
                         if state != "idle" and recording_service.audio_pipeline else None),
+        # 這場是否即時轉錄（關閉即時字幕時只錄音）
+        "live_transcription": recording_service.is_live() if state != "idle" else None,
+        # 停止後在背景轉逐字稿的進度：重新整理頁面時恢復進度列
+        "post_transcription": post_transcription.status(),
     }
 
 
