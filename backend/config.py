@@ -55,7 +55,8 @@ class Settings:
     db_url: str = field(default_factory=lambda: _env("DB_URL", f"sqlite:///{(DATA_DIR / 'meetings.db').as_posix()}"))
 
     # API
-    api_host: str = field(default_factory=lambda: _env("API_HOST", "0.0.0.0"))
+    # 主持人入口只給本機：區網的人一律從共用入口進來（services/sharing.py，只有檢視者權限）
+    api_host: str = field(default_factory=lambda: _env("API_HOST", "127.0.0.1"))
     api_port: int = field(default_factory=lambda: int(_env("API_PORT", "8000")))
 
     # LLM

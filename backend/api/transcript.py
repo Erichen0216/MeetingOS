@@ -11,12 +11,33 @@ from typing import Set, Optional, Callable
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from backend.services import sharing
+
 logger = logging.getLogger("meetingos.ws")
 
 router = APIRouter()
 
 # 所有連接的 WebSocket clients
 _clients: Set[WebSocket] = set()
+# 其中從共用入口連進來的檢視者（區網共用）：只收分享中會議的逐字稿與錄音狀態
+_viewers: Set[WebSocket] = set()
+
+VIEWER_EVENT_TYPES = {
+    "transcript", "transcript_partial", "transcript_correction",
+    "meeting_start", "meeting_stop", "meeting_pause", "meeting_resume",
+    "diarization", "post_transcription",
+}
+
+
+def _viewer_may_receive(data: dict) -> bool:
+    """檢視者能收到這則訊息嗎：只限上面的事件，且會議有分享。
+    錄影控制、裝置錯誤、來源更新等主持人電腦的事件一律不送。
+    meeting_stop 帶有停止前記下的 shared（會議沒有內容時停止後就被刪除，查不到）"""
+    if data.get("type") not in VIEWER_EVENT_TYPES:
+        return False
+    if "shared" in data:
+        return bool(data["shared"])
+    return sharing.is_shared(data.get("meeting_id"))
 
 # 前端回報錄影狀態的 callback（由 main.py 註冊）
 _on_record_status: Optional[Callable] = None
@@ -32,7 +53,10 @@ def set_record_status_callback(cb: Callable):
 async def transcript_ws(websocket: WebSocket):
     """即時轉錄 + 錄影控制 WebSocket 端點"""
     await websocket.accept()
+    viewer = sharing.is_viewer(websocket)
     _clients.add(websocket)
+    if viewer:
+        _viewers.add(websocket)
     logger.info(f"WebSocket client connected. Total: {len(_clients)}")
 
     try:
@@ -43,6 +67,8 @@ async def transcript_ws(websocket: WebSocket):
                 await websocket.send_text("pong")
                 continue
 
+            if viewer:
+                continue          # 檢視者不能回報 / 控制錄影
             # 嘗試解析 JSON（前端回報錄影狀態）
             try:
                 msg = json.loads(data)
@@ -56,6 +82,7 @@ async def transcript_ws(websocket: WebSocket):
         logger.warning(f"WebSocket error: {e}")
     finally:
         _clients.discard(websocket)
+        _viewers.discard(websocket)
         logger.info(f"WebSocket client disconnected. Total: {len(_clients)}")
 
 
@@ -66,14 +93,21 @@ async def broadcast_transcript(data: dict):
 
     message = json.dumps(data, ensure_ascii=False)
     dead = set()
+    viewer_ok = None              # 有檢視者連線時才查一次會議是否分享
 
-    for ws in _clients:
+    for ws in list(_clients):
+        if ws in _viewers:
+            if viewer_ok is None:
+                viewer_ok = _viewer_may_receive(data)
+            if not viewer_ok:
+                continue
         try:
             await ws.send_text(message)
         except Exception:
             dead.add(ws)
 
     _clients.difference_update(dead)
+    _viewers.difference_update(dead)
 
 
 async def broadcast_meeting_event(event_type: str, data: dict):

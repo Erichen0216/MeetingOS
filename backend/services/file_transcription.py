@@ -277,6 +277,7 @@ def _create_meeting(filename: str) -> str:
             channel_name=filename[:100],
             status="processing",
             started_at=datetime.utcnow(),
+            shared=False,          # 區網共用：上傳的檔案內容可能是任何東西，預設不分享（主持人可在歷史會議打開）
         )
         session.add(meeting)
         session.commit()

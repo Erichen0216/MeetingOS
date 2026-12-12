@@ -22,6 +22,7 @@ from backend.core.local_audio import LocalAudioCapture
 from backend.api import transcript as transcript_api
 from backend.services import diarization as diarization_service
 from backend.services import post_transcription
+from backend.services import sharing
 
 logger = logging.getLogger("meetingos")
 
@@ -367,6 +368,7 @@ async def _start_local_recording(body: dict = None) -> dict:
             channel_name="local",
             status="recording",
             started_at=datetime.utcnow(),
+            shared=sharing.share_new_meetings(),     # 區網共用：新錄音預設分享給檢視者（可在設定關閉）
         )
         session.add(meeting)
         session.commit()
@@ -515,7 +517,16 @@ async def resume_local_recording() -> dict:
 async def stop_local_recording() -> dict:
     """停止本機錄音（會等最後一段語音轉錄完才回應）"""
     async with _session_lock:
-        return await _stop_local_recording()
+        meeting_id = current_meeting_id
+        shared = sharing.is_shared(meeting_id)       # 停止前記下：沒有內容的會議停止後就被刪除
+        result = await _stop_local_recording()
+    if result.get("ok") and meeting_id:
+        # 通知其他畫面（主持人的其他分頁、區網共用的檢視者）：錄音已停止，只更新畫面、不再送出停止
+        await transcript_api.broadcast_meeting_event("meeting_stop", {
+            "meeting_id": meeting_id, "shared": shared,
+            "empty": bool(result.get("empty")), "pending": result.get("pending", 0),
+        })
+    return result
 
 
 async def _stop_local_recording() -> dict:
@@ -552,9 +563,10 @@ async def _stop_local_recording() -> dict:
 
     # AI 校正開啟時：等進行中的校正完成，停止後立刻匯出的才是校正後的文字
     if _pending_corrections:
-        done, pending = await asyncio.wait(set(_pending_corrections), timeout=CORRECTION_WAIT_ON_STOP_SEC)
-        if pending:
-            logger.warning(f"{len(pending)} correction(s) still running after {CORRECTION_WAIT_ON_STOP_SEC:.0f}s; "
+        # 不能用 pending 當變數名：會蓋掉上面「還沒轉的句數」（原本校正進行中時停止，回傳無法轉成 JSON）
+        _, unfinished = await asyncio.wait(set(_pending_corrections), timeout=CORRECTION_WAIT_ON_STOP_SEC)
+        if unfinished:
+            logger.warning(f"{len(unfinished)} correction(s) still running after {CORRECTION_WAIT_ON_STOP_SEC:.0f}s; "
                            f"export may contain uncorrected text.")
 
     # 更新會議狀態

@@ -17,6 +17,8 @@ os.environ["DB_URL"] = f"sqlite:///{(_TMP / 'meetings.db').as_posix()}"
 os.environ["MEETINGOS_ALLOWED_HOSTS"] = "testserver"
 # 會後分辨說話者預設關閉：會下載模型、佔用 CPU；需要的測試自行開啟（test_diarization.py）
 os.environ["AUTO_DIARIZATION"] = "False"
+# 區網共用的共用入口只綁本機：綁 0.0.0.0 時 Windows 防火牆會跳出詢問視窗（services/sharing.py）
+os.environ["MEETINGOS_SHARING_BIND"] = "127.0.0.1"
 
 # load_settings() 會把 backend/.env 的每一項寫進環境變數：不讀使用者真正的 .env，
 # 否則 .env 裡的 DB_URL 會蓋掉上面的暫存資料庫，金鑰等設定也會被帶進測試

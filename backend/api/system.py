@@ -2,18 +2,21 @@
 系統 API — 系統狀態 + 可錄製來源（螢幕 / 視窗）偵測
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 from backend.services import post_transcription
 from backend.services import recording as recording_service
+from backend.services import sharing
 
 router = APIRouter()
 
 
 @router.get("/api/status")
-async def system_status():
+async def system_status(request: Request):
     """系統狀態"""
     state = recording_service.recording_state()
+    if sharing.is_viewer(request):
+        return _viewer_status(state)
     return {
         "status": "running",
         "whisper_model": recording_service.settings.whisper_model,
@@ -27,6 +30,27 @@ async def system_status():
         "live_transcription": recording_service.is_live() if state != "idle" else None,
         # 停止後在背景轉逐字稿的進度：重新整理頁面時恢復進度列
         "post_transcription": post_transcription.status(),
+    }
+
+
+def _viewer_status(state: str) -> dict:
+    """檢視者（區網共用）：只回傳錄音狀態；沒分享的會議不給 ID（畫面顯示「錄音中，未分享」）。
+    不含語音模型、裝置等主持人電腦的資訊"""
+    mid = recording_service.current_meeting_id if state != "idle" else None
+    shared = sharing.is_shared(mid)
+    post = post_transcription.status()
+    if not sharing.is_shared(post.get("meeting_id")):
+        post = {"state": "idle"}
+    return {
+        "status": "running",
+        "role": "viewer",
+        "recording_state": state,
+        "current_meeting_id": mid if shared else None,
+        "current_meeting_shared": shared,
+        "elapsed_sec": (round(recording_service.audio_pipeline.elapsed(), 1)
+                        if shared and recording_service.audio_pipeline else None),
+        "live_transcription": recording_service.is_live() if shared else None,
+        "post_transcription": post,
     }
 
 

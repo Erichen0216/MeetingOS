@@ -59,6 +59,37 @@ def _fmt_time(seconds: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}"
 
 
+def export_base_name(meeting) -> str:
+    """匯出檔的主檔名（不含副檔名）：頻道名稱＋開始時間（本機時間）"""
+    channel = meeting.channel_name or "meeting"
+    ts = (to_local(meeting.started_at) or datetime.now()).strftime("%Y%m%d_%H%M%S")  # 檔名用本機時間
+    return f"{channel}_{ts}"
+
+
+def find_export(meeting) -> Optional[dict]:
+    """這場會議最近一次匯出的檔案：檔名由會議推得，並核對 JSON 內記錄的會議 ID（同名檔案不會被當成這場的）。
+    沒有匯出過 → None。回傳 {txt_name, json_name, summary}"""
+    from backend.core.safe_path import safe_child
+    if not meeting.started_at:
+        return None
+    base = export_base_name(meeting)
+    json_path = safe_child(TRANSCRIPTS_DIR, f"{base}.json")
+    txt_path = safe_child(TRANSCRIPTS_DIR, f"{base}.txt")
+    if json_path is None or not json_path.is_file():
+        return None
+    try:
+        data = json.loads(json_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or (data.get("meeting") or {}).get("id") != meeting.id:
+        return None
+    return {
+        "json_name": json_path.name,
+        "txt_name": txt_path.name if txt_path is not None and txt_path.is_file() else None,
+        "summary": data.get("summary") or "",
+    }
+
+
 def export_transcript(meeting_id: str) -> Optional[dict]:
     """
     匯出會議轉錄為 .txt 和 .json。
@@ -83,9 +114,7 @@ def export_transcript(meeting_id: str) -> Optional[dict]:
             return None
 
         # 檔名
-        channel = meeting.channel_name or "meeting"
-        ts = (to_local(meeting.started_at) or datetime.now()).strftime("%Y%m%d_%H%M%S")  # 檔名用本機時間
-        base_name = f"{channel}_{ts}"
+        base_name = export_base_name(meeting)
 
         # ── 產生 TXT ─────────────────────
         lines = []

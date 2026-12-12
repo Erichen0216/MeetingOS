@@ -56,7 +56,10 @@ class SameOriginGuard:
         if scope["type"] in ("http", "websocket"):
             headers = dict(scope.get("headers") or [])
             host = headers.get(b"host", b"").decode("latin-1")
-            if not _host_allowed(host, self.allowed_hosts):
+            # 共用入口（api/viewer_gate.py 已標記檢視者並要求登入）：與會者以區網位址連線，不限本機名稱。
+            # 角色標記只由共用入口的守門層設定，用戶端無法偽造（不是 HTTP 標頭）
+            viewer = scope.get("meetingos_role") == "viewer"
+            if not viewer and not _host_allowed(host, self.allowed_hosts):
                 await self._reject(scope, receive, send)
                 return
             origin = headers.get(b"origin")

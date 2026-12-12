@@ -16,10 +16,10 @@ try:
 except ImportError:
     pass
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from backend.api.origin_guard import SameOriginGuard
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from backend.config import PROJECT_ROOT
 from backend.db.database import init_db
@@ -34,6 +34,8 @@ from backend.api import chat as chat_api
 from backend.api import system as system_api
 from backend.api import recording as recording_api
 from backend.api import file_transcription as file_transcription_api
+from backend.api import auth as auth_api
+from backend.services import sharing as sharing_service
 from backend.services import file_transcription as file_transcription_service
 
 # ── Logging ──────────────────────────
@@ -74,10 +76,14 @@ async def lifespan(app: FastAPI):
     # 上次分析完成前被關閉：接著分辨說話者（還在等轉逐字稿的會議，轉完才分析）
     diarization_service.resume_leftovers()
 
+    # 區網共用：主持人開啟過就接著開放共用入口（只有檢視者權限，見 services/sharing.py）
+    await sharing_service.apply_listener(app)
+
     yield  # App is running
 
     # Shutdown
     logger.info("Shutting down...")
+    await sharing_service.stop_listener()
     file_transcription_service.shutdown()
     post_transcription_service.shutdown()
     await recording_service.shutdown_pipeline()
@@ -114,6 +120,7 @@ app.include_router(chat_api.router)
 app.include_router(system_api.router)
 app.include_router(recording_api.router)
 app.include_router(file_transcription_api.router)
+app.include_router(auth_api.router)
 
 
 # ── 前端 UI ─────────────────────────
@@ -122,11 +129,18 @@ ui_path = PROJECT_ROOT / "frontend" / "index.html"
 
 
 @app.get("/")
-async def serve_ui():
+async def serve_ui(request: Request):
     """前端 UI"""
     if ui_path.exists():
         # 不使用快取的舊頁面：沒有這個標頭時，瀏覽器 / WebView 可能直接用快取的頁面，
         # 程式更新後仍顯示舊介面（實測發生過）。頁面在本機傳送，每次重新下載的成本可忽略
+        if sharing_service.is_viewer(request):
+            # 檢視者（區網共用）：頁面一載入就要知道角色與是否已登入，才不會先呼叫主持人才能用的 API
+            logged_in = sharing_service.valid_session(request.cookies.get(sharing_service.COOKIE))
+            html = ui_path.read_text(encoding="utf-8").replace(
+                "<head>", '<head><meta name="meetingos-role" content="viewer" data-logged-in="'
+                + ("1" if logged_in else "0") + '">', 1)
+            return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
         return FileResponse(ui_path, media_type="text/html", headers={"Cache-Control": "no-cache"})
     return {"message": "MeetingOS API 執行中（找不到前端 frontend/index.html）", "docs": "/docs"}
 

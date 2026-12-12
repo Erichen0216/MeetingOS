@@ -5,7 +5,7 @@ MeetingOS ORM Models — Meeting + TranscriptSegment
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Column, String, Text, Float, DateTime, ForeignKey, Integer
+from sqlalchemy import Boolean, Column, String, Text, Float, DateTime, ForeignKey, Integer
 from sqlalchemy.orm import relationship
 
 from backend.db.database import Base
@@ -30,6 +30,8 @@ class Meeting(Base):
     stopped_at = Column(DateTime, nullable=True)
     duration_sec = Column(Float, default=0.0)
     created_at = Column(DateTime, default=datetime.utcnow)
+    # 區網共用：檢視者看得到這場（services/sharing.py）。舊資料升級時一律為不分享
+    shared = Column(Boolean, nullable=False, default=False, server_default="0")
 
     segments = relationship("TranscriptSegment", back_populates="meeting", cascade="all, delete-orphan")
 
@@ -47,6 +49,7 @@ class Meeting(Base):
             "duration_sec": self.duration_sec,
             "created_at": iso_utc(self.created_at),
             "segment_count": len(self.segments) if self.segments else 0,
+            "shared": bool(self.shared),
         }
 
 

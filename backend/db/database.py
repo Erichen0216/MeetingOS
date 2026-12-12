@@ -33,6 +33,27 @@ def get_session():
 
 
 def init_db():
-    """建立所有 table"""
+    """建立所有 table，並替舊資料庫補上新增的欄位"""
     from backend.db import models  # noqa: F401 — 觸發 model 註冊
-    Base.metadata.create_all(bind=get_engine())
+    engine = get_engine()
+    Base.metadata.create_all(bind=engine)
+    _add_missing_columns(engine)
+
+
+# 之後新增的欄位：create_all 不會改既有的表，舊資料庫要自己補上（名稱 → 欄位定義）
+_ADDED_COLUMNS = {
+    "meetings": {
+        "shared": "BOOLEAN NOT NULL DEFAULT 0",     # 區網共用（2026-12-12）；舊會議預設不分享
+    },
+}
+
+
+def _add_missing_columns(engine) -> None:
+    from sqlalchemy import inspect, text
+    inspector = inspect(engine)
+    with engine.begin() as conn:
+        for table, columns in _ADDED_COLUMNS.items():
+            existing = {c["name"] for c in inspector.get_columns(table)}
+            for name, ddl in columns.items():
+                if name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))

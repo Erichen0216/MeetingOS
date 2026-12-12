@@ -5,7 +5,7 @@ AI 助手 Chat API — Hybrid RAG + SSE Streaming
 import json
 import logging
 from typing import List, Literal, Optional
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from pydantic import BaseModel
@@ -15,6 +15,7 @@ from backend.core.rag import format_rag_context, query_segments, index_meeting, 
 from backend.db.database import get_session
 from backend.db.models import Meeting
 from backend.core.timeutil import iso_utc
+from backend.services import sharing
 
 logger = logging.getLogger("meetingos.chat")
 
@@ -36,8 +37,11 @@ class ChatRequest(BaseModel):
 
 # ── 非串流 Chat ──
 
+NOT_SHARED_REPLY = "目前沒有可以查詢的會議：主持人分享會議後就能提問。"
+
+
 @router.post("")
-async def chat_endpoint(req: ChatRequest):
+async def chat_endpoint(req: ChatRequest, request: Request):
     """
     接收對話歷史 + 選定的 meeting_ids，
     用 Hybrid RAG 檢索相關段落，回傳 AI 助手的回答。
@@ -54,7 +58,18 @@ async def chat_endpoint(req: ChatRequest):
         return {"reply": "請輸入問題。"}
 
     meeting_ids = req.meeting_ids
-    if not meeting_ids or meeting_ids == ["ALL"]:
+    if sharing.is_viewer(request):
+        # 檢視者（區網共用）：只能查分享的會議。注意下面 None 代表「全部會議」，這裡算出空的範圍要直接回覆
+        allowed = await run_in_threadpool(sharing.shared_meeting_ids)
+        if meeting_ids and meeting_ids != ["ALL"]:
+            allowed = [m for m in meeting_ids if m in set(allowed)]
+        if not allowed:
+            if req.stream:
+                return StreamingResponse(_sse_generator(messages, "", [], False, NOT_SHARED_REPLY),
+                                         media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+            return {"reply": NOT_SHARED_REPLY, "sources": [], "rag_used": False}
+        meeting_ids = allowed
+    elif not meeting_ids or meeting_ids == ["ALL"]:
         meeting_ids = None
 
     # 檢索與 LLM 呼叫都是同步且耗時的工作（第一次會載入 embedding 模型，實測約 20 秒），
@@ -185,15 +200,14 @@ def _get_full_text(meeting_ids: Optional[List[str]]) -> str:
 # ── 會議列表 API（給前端選擇器用）──
 
 @router.get("/meetings")
-async def list_meetings_for_chat():
-    """列出所有 meeting 供 AI 助手選擇"""
+async def list_meetings_for_chat(request: Request):
+    """列出所有 meeting 供 AI 助手選擇（檢視者只列出分享的）"""
     session = get_session()
     try:
-        meetings = (
-            session.query(Meeting)
-            .order_by(Meeting.created_at.desc())
-            .all()
-        )
+        query = session.query(Meeting)
+        if sharing.is_viewer(request):
+            query = query.filter(Meeting.shared.is_(True))
+        meetings = query.order_by(Meeting.created_at.desc()).all()
         return {
             "meetings": [
                 {
