@@ -82,7 +82,7 @@
       box-shadow 0.25s ease;
   }
   /* 但不要利用 transition 影響動畫 */
-  .rec-dot, .status-indicator, .int-dot { transition: background 0.3s, box-shadow 0.3s !important; }
+  .rec-dot, .status-indicator { transition: background 0.3s, box-shadow 0.3s !important; }
 
   /* ── Titlebar ─────────────────────── */
   .titlebar {
@@ -104,64 +104,6 @@
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
   }
-
-  .mode-selector {
-    position: relative;
-    margin-left: 4px;
-  }
-
-  .mode-btn {
-    display: flex; align-items: center; gap: 8px;
-    padding: 5px 12px;
-    background: var(--bg-600);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    color: var(--text-secondary);
-    font-size: 12px; font-weight: 500;
-    cursor: pointer;
-    transition: all 0.2s;
-    font-family: inherit;
-  }
-  .mode-btn:hover { border-color: var(--border-hover); color: var(--text-primary); }
-  .mode-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-  .mode-caret { font-size: 9px; color: var(--text-muted); transition: transform 0.2s; }
-  .mode-selector.open .mode-caret { transform: rotate(180deg); }
-
-  .mode-dropdown {
-    display: none;
-    position: absolute;
-    top: calc(100% + 8px);
-    left: 0;
-    background: var(--bg-700);
-    border: 1px solid var(--border-hover);
-    border-radius: 12px;
-    padding: 8px;
-    min-width: 240px;
-    z-index: 999;
-    box-shadow: 0 16px 48px var(--shadow);
-    animation: fadeIn 0.15s ease;
-  }
-  .mode-selector.open .mode-dropdown { display: block; }
-
-  @keyframes fadeIn { from { opacity:0; transform:translateY(-4px) } to { opacity:1; transform:translateY(0) } }
-
-  .mode-option {
-    display: flex; align-items: center; gap: 10px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: background 0.15s;
-  }
-  .mode-option:hover { background: var(--bg-500); }
-  .mode-option.active { background: var(--accent-glow); }
-  .mode-radio { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--text-muted); flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
-  .mode-option.active .mode-radio { border-color: var(--accent); }
-  .mode-option.active .mode-radio::after { content:''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-  .mode-info { flex: 1; }
-  .mode-name { font-size: 13px; font-weight: 500; }
-  .mode-desc { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
-  .mode-dropdown-footer { padding: 8px 12px 4px; font-size: 11px; color: var(--warning); display: flex; gap: 6px; align-items: center; }
-  .mode-dropdown-actions { display: flex; gap: 8px; padding: 4px 8px 4px; }
 
   .system-status {
     display: flex; align-items: center; gap: 8px;
@@ -222,69 +164,6 @@
     font-size: 13px;
     position: relative; z-index: 0;
   }
-
-  /* ── Integration Bar ──────────────── */
-  .integration-bar {
-    display: flex; align-items: center; gap: 6px;
-    padding: 6px 16px;
-    background: var(--bg-800);
-    border-bottom: 1px solid var(--border);
-    flex-shrink: 0;
-  }
-  .int-label { font-size: 11px; color: var(--text-muted); font-weight: 500; margin-right: 4px; }
-
-  .integration-chip {
-    position: relative;
-    display: flex; align-items: center;
-  }
-
-  .int-btn {
-    display: flex; align-items: center; gap: 6px;
-    padding: 4px 10px 4px 8px;
-    border-radius: 20px;
-    border: 1px solid var(--border);
-    background: var(--bg-600);
-    font-size: 11px; font-weight: 600; cursor: pointer;
-    transition: all 0.2s; color: var(--text-secondary);
-    font-family: inherit;
-  }
-  .int-btn:hover { border-color: var(--border-hover); }
-  .int-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); transition: background 0.3s; }
-  .int-dot.on { background: var(--success); box-shadow: 0 0 6px var(--success); }
-  .int-status-text { font-size: 10px; }
-
-  .int-panel {
-    display: none;
-    position: absolute;
-    top: calc(100% + 8px);
-    left: 0;
-    background: var(--bg-700);
-    border: 1px solid var(--border-hover);
-    border-radius: 12px;
-    padding: 16px;
-    width: 340px;
-    z-index: 998;
-    box-shadow: 0 16px 48px var(--shadow);
-    animation: fadeIn 0.15s ease;
-  }
-  .integration-chip.open .int-panel { display: block; }
-
-  .int-panel-title { font-size: 13px; font-weight: 700; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
-  .int-field { margin-bottom: 12px; }
-  .int-field label { font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px; }
-  .int-field input {
-    width: 100%; padding: 7px 10px;
-    background: var(--bg-600); border: 1px solid var(--border);
-    border-radius: 8px; color: var(--text-primary); font-size: 12px; font-family: inherit;
-    transition: border-color 0.2s;
-  }
-  .int-field input:focus { outline: none; border-color: var(--accent); }
-  .int-webhook { font-size: 11px; color: var(--text-muted); margin-bottom: 12px; line-height: 1.5; }
-  .int-webhook code { background: var(--bg-600); padding: 2px 6px; border-radius: 4px; color: var(--accent2); font-size: 10px; }
-  .int-divider { height: 1px; background: var(--border); margin: 12px 0; }
-  .int-status-row { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 12px; }
-  .int-connected { color: var(--success); font-weight: 500; }
-  .int-actions { display: flex; gap: 8px; justify-content: flex-end; }
 
   .btn-secondary {
     padding: 6px 14px; border-radius: 8px; border: 1px solid var(--border);
@@ -558,13 +437,6 @@
   .summary-item { font-size: 11px; color: var(--text-secondary); line-height: 1.5; padding: 2px 0; display: flex; gap: 6px; }
   .summary-item::before { content: '•'; color: var(--accent); flex-shrink: 0; }
 
-  /* Overlay */
-  .overlay {
-    display: none; position: fixed; inset: 0;
-    background: rgba(0,0,0,0.6); z-index: 990;
-    backdrop-filter: blur(4px);
-  }
-  .overlay.visible { display: block; }
 
   /* Toast */
   .toast-area { position: fixed; bottom: 20px; right: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; }
@@ -1011,43 +883,6 @@
 <div class="titlebar">
   <span class="logo">⬡ MeetingOS</span>
 
-  <!-- Mode Selector -->
-  <div class="mode-selector" id="modeSelector">
-    <button class="mode-btn" onclick="toggleMode()">
-      <span class="mode-dot"></span>
-      <span id="modeLabel">Standalone</span>
-      <span class="mode-caret">▼</span>
-    </button>
-    <div class="mode-dropdown">
-      <div class="mode-option active" onclick="selectMode('standalone','Standalone','單機本地，完全離線可用',this)">
-        <div class="mode-radio"></div>
-        <div class="mode-info">
-          <div class="mode-name">Standalone</div>
-          <div class="mode-desc">單機本地，完全離線可用</div>
-        </div>
-      </div>
-      <div class="mode-option" onclick="selectMode('lan','LAN','區域網路多機，多人同時使用',this)">
-        <div class="mode-radio"></div>
-        <div class="mode-info">
-          <div class="mode-name">LAN</div>
-          <div class="mode-desc">區域網路多機，多人同時使用</div>
-        </div>
-      </div>
-      <div class="mode-option" onclick="selectMode('cloud','Cloud','雲端多人，跨地域存取',this)">
-        <div class="mode-radio"></div>
-        <div class="mode-info">
-          <div class="mode-name">Cloud</div>
-          <div class="mode-desc">雲端多人，跨地域存取</div>
-        </div>
-      </div>
-      <div class="mode-dropdown-footer">⚠ 切換將重啟後端服務，目前資料自動儲存</div>
-      <div class="mode-dropdown-actions">
-        <button class="btn-secondary" style="flex:1" onclick="closeMode()">取消</button>
-        <button class="btn-primary" style="flex:1" onclick="confirmMode()">確認切換</button>
-      </div>
-    </div>
-  </div>
-
   <!-- System Status -->
   <div class="system-status">
     <div class="status-indicator running" id="sysIndicator"></div>
@@ -1063,70 +898,6 @@
       <div class="theme-icons"><span>🌙</span><span>☀️</span></div>
     </div>
   </label>
-</div>
-
-<!-- ── Integration Bar ──────────────────────── -->
-<div class="integration-bar">
-  <span class="int-label">整合</span>
-
-  <!-- LINE -->
-  <div class="integration-chip" id="lineChip">
-    <button class="int-btn" onclick="toggleIntPanel('line')">
-      <span class="int-dot on" id="lineDot"></span>
-      <span>LINE</span>
-      <span class="int-status-text" id="lineStatus" style="color:var(--success)">ON</span>
-    </button>
-    <div class="int-panel" id="linePanel">
-      <div class="int-panel-title">💬 LINE 設定</div>
-      <div class="int-field">
-        <label>Channel Secret</label>
-        <input type="password" id="lineSecret" placeholder="••••••••••••••••" value="demo_secret" />
-      </div>
-      <div class="int-field">
-        <label>Access Token</label>
-        <input type="password" id="lineToken" placeholder="••••••••••••••••" value="demo_token" />
-      </div>
-      <div class="int-webhook">
-        Webhook URL：<br/>
-        <code>https://your-host/webhook/line</code><br/>
-        <span style="margin-top:4px;display:block">請將此 URL 填入 LINE Developers 後台</span>
-      </div>
-      <div class="int-divider"></div>
-      <div class="int-status-row">
-        <span style="color:var(--text-muted)">狀態：</span>
-        <span class="int-connected">🟢 已連線 ✓</span>
-      </div>
-      <div class="int-actions">
-        <button class="btn-danger" onclick="disconnectIntegration('line')">中斷連線</button>
-        <button class="btn-primary" onclick="closeIntPanel('line')">儲存</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Google Classroom -->
-  <div class="integration-chip" id="classroomChip">
-    <button class="int-btn" onclick="toggleIntPanel('classroom')">
-      <span class="int-dot" id="classroomDot" style="background:var(--warning)"></span>
-      <span>Classroom</span>
-      <span class="int-status-text" id="classroomStatus" style="color:var(--warning)">待授權</span>
-    </button>
-    <div class="int-panel" id="classroomPanel">
-      <div class="int-panel-title">🎓 Google Classroom 設定</div>
-      <div class="int-field">
-        <label>Client ID</label>
-        <input type="text" id="gclientId" placeholder="xxx.apps.googleusercontent.com" />
-      </div>
-      <div class="int-divider"></div>
-      <div class="int-status-row">
-        <span style="color:var(--text-muted)">狀態：</span>
-        <span style="color:var(--warning)">🟡 需要 OAuth 授權</span>
-      </div>
-      <div class="int-actions">
-        <button class="btn-secondary" onclick="closeIntPanel('classroom')">取消</button>
-        <button class="btn-primary" onclick="connectIntegration('classroom')">授權 Google 帳號</button>
-      </div>
-    </div>
-  </div>
 </div>
 
 <!-- ── Main Area ─────────────────────────────── -->
@@ -1162,10 +933,7 @@
         </div>
         <div class="panel-body">
           <div class="transcript-area" id="transcriptArea">
-            <div class="seg"><span class="seg-time">14:21:03</span><span class="seg-speaker">王大明</span><span class="seg-text">這次的會議主要討論 Q2 的預算分配問題...</span></div>
-            <div class="seg"><span class="seg-time">14:22:15</span><span class="seg-speaker">李小華</span><span class="seg-text">我覺得行銷這邊的預算可以稍微縮減，把資源集中在產品開發。</span></div>
-            <div class="seg"><span class="seg-time">14:23:02</span><span class="seg-speaker">王大明</span><span class="seg-text">同意，但是供應商那邊的報價還沒出來，可能影響我們的判斷。</span></div>
-            <div class="seg"><span class="seg-time">14:23:45</span><span class="seg-speaker">陳雅婷</span><span class="seg-text">我下午可以先聯絡供應商確認一下，今天內給大家回覆。</span></div>
+            <div class="transcript-placeholder" style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">按「開始錄製」後，逐字稿會即時顯示在這裡<br/>也可以從「📂 歷史」開啟過去的會議</div>
           </div>
         </div>
       </div>
@@ -1219,10 +987,7 @@
       <span class="ai-icon">🤖</span>
       <span class="ai-title">AI 助手</span>
       <div class="session-selector">
-        <select class="session-select" id="sessionSelect">
-          <option>預算討論</option>
-        </select>
-        <button class="new-session-btn" onclick="newSession()" title="新對話">+</button>
+        <button class="new-session-btn" onclick="newSession()" title="新對話（清空目前的對話）">+</button>
       </div>
     </div>
     <div style="display:flex;align-items:center;gap:6px;padding:4px 14px;background:var(--bg-800);border-bottom:1px solid var(--border);font-size:11px;">
@@ -1235,22 +1000,7 @@
     </div>
 
     <div class="chat-area" id="chatArea">
-      <div class="chat-bubble">
-        <div class="chat-q">Q：剛剛誰提到預算分配？</div>
-        <div class="chat-a">
-          王大明在 <strong>14:21:03</strong> 首先提出 Q2 預算分配議題，李小華在 <strong>14:22:15</strong> 建議縮減行銷預算，將資源集中在產品開發。
-          <div class="chat-sources">
-            <span class="source-tag">王大明 @ 14:21:03</span>
-            <span class="source-tag">李小華 @ 14:22:15</span>
-          </div>
-        </div>
-        <div class="suggestions">
-          <div class="sugg-label">💡 建議追問</div>
-          <button class="sugg-btn" onclick="fillQ('行銷預算建議縮減多少？')">行銷預算建議縮減多少？</button>
-          <button class="sugg-btn" onclick="fillQ('供應商報價什麼時候出來？')">供應商報價什麼時候出來？</button>
-          <button class="sugg-btn" onclick="fillQ('誰負責聯絡供應商？')">誰負責聯絡供應商？</button>
-        </div>
-      </div>
+      <div style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">可以詢問目前會議或歷史會議的內容<br/>例如：「剛剛誰提到預算？」</div>
     </div>
 
     <div class="chat-input-area">
@@ -1261,16 +1011,12 @@
 
     <div class="summary-area">
       <div class="summary-title">📋 即時摘要</div>
-      <div class="summary-item">討論 Q2 預算分配，行銷預算縮減提案</div>
-      <div class="summary-item">方案 A（集中產品開發）票數較多</div>
-      <div class="summary-item">待確認：供應商報價（陳雅婷負責）</div>
+      <div style="color:var(--text-muted);font-size:12px;padding:8px">錄製完成或匯出後自動產生</div>
     </div>
 
   </div>
 </div>
 
-<!-- Overlay (close dropdowns) -->
-<div class="overlay" id="overlay" onclick="closeAll()"></div>
 
 <!-- Live Subtitle Panel -->
 <div class="subtitle-panel hidden" id="subtitlePanel">
@@ -1321,8 +1067,6 @@ let recording = false;
 let paused = false;
 let timerInterval = null;
 let seconds = 0;
-let pendingMode = null;
-let currentMode = 'standalone';
 
 // ── WebSocket ──────────────────────────────────
 let ws = null;
@@ -1703,76 +1447,6 @@ function toggleSystem() {
     btn.className = 'sys-btn start';
     if (recording) stopRecord();
     toast('⛔ MeetingOS 後端已停止');
-  }
-}
-
-// ── Mode Selector ──────────────────────────────
-function toggleMode() {
-  const sel = document.getElementById('modeSelector');
-  const ov = document.getElementById('overlay');
-  if (sel.classList.contains('open')) {
-    closeMode();
-  } else {
-    closeAll();
-    sel.classList.add('open');
-    ov.classList.add('visible');
-  }
-}
-
-function closeMode() {
-  document.getElementById('modeSelector').classList.remove('open');
-  document.getElementById('overlay').classList.remove('visible');
-}
-
-function selectMode(mode, name, desc, el) {
-  pendingMode = { mode, name };
-  document.querySelectorAll('.mode-option').forEach(o => o.classList.remove('active'));
-  el.classList.add('active');
-}
-
-function confirmMode() {
-  if (!pendingMode) { closeMode(); return; }
-  currentMode = pendingMode.mode;
-  document.getElementById('modeLabel').textContent = pendingMode.name;
-  closeMode();
-  toast(`🔄 已切換至 ${pendingMode.name} 模式，後端重新啟動中...`, 'success');
-  pendingMode = null;
-}
-
-// ── Integration Panels ─────────────────────────
-function toggleIntPanel(id) {
-  const chip = document.getElementById(id + 'Chip');
-  const ov = document.getElementById('overlay');
-  const isOpen = chip.classList.contains('open');
-  closeAll();
-  if (!isOpen) {
-    chip.classList.add('open');
-    ov.classList.add('visible');
-  }
-}
-
-function closeIntPanel(id) {
-  document.getElementById(id + 'Chip').classList.remove('open');
-  document.getElementById('overlay').classList.remove('visible');
-}
-
-function connectIntegration(id) {
-  closeAll();
-  if (id === 'classroom') {
-    document.getElementById('classroomDot').style.background = 'var(--success)';
-    document.getElementById('classroomStatus').textContent = 'ON';
-    document.getElementById('classroomStatus').style.color = 'var(--success)';
-    toast('✅ Google Classroom 已授權', 'success');
-  }
-}
-
-function disconnectIntegration(id) {
-  closeAll();
-  if (id === 'line') {
-    document.getElementById('lineDot').classList.remove('on');
-    document.getElementById('lineStatus').textContent = 'OFF';
-    document.getElementById('lineStatus').style.color = '';
-    toast('LINE Bot 已中斷連線');
   }
 }
 
@@ -2680,15 +2354,10 @@ function onMeetingContextChange() {
 setTimeout(refreshMeetingList, 2000);
 
 function newSession() {
+  // 對話只存在這個畫面（不保存），新對話＝清空
   chatHistory = [];
-  const name = prompt('\u65b0\u5c0d\u8a71\u540d\u7a31\uff08\u7559\u7a7a\u81ea\u52d5\u547d\u540d\uff09\uff1a');
-  if (name === null) return;
-  const label = name || '\u65b0\u5c0d\u8a71 ' + (document.getElementById('sessionSelect').length + 1);
-  const opt = document.createElement('option');
-  opt.textContent = label; opt.selected = true;
-  document.getElementById('sessionSelect').appendChild(opt);
-  document.getElementById('chatArea').innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">\u65b0\u5c0d\u8a71\u5df2\u5efa\u7acb<br/>\u53ef\u4ee5\u958b\u59cb\u63d0\u554f\u4e86</div>';
-  toast('\ud83c\udd95 ' + label, 'success');
+  document.getElementById('chatArea').innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">已開始新對話，可以開始提問</div>';
+  toast('🆕 已開始新對話', 'success');
 }
 
 // ── Panel Collapse ──────────────────────────────
@@ -2727,15 +2396,6 @@ function toast(msg, type = '') {
   area.appendChild(el);
   setTimeout(() => el.remove(), 3000);
 }
-
-// ── Close All ───────────────────────────────────
-function closeAll() {
-  document.querySelectorAll('.mode-selector, .integration-chip').forEach(el => el.classList.remove('open'));
-  document.getElementById('overlay').classList.remove('visible');
-}
-
-// Close on Escape
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
 
 // ── Theme Toggle ────────────────────────────────
 function toggleTheme() {

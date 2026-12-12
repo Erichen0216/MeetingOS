@@ -268,7 +268,7 @@ python -m backend.main
 
 ### 7.2 規劃中（見 design-blueprint.md）
 - 資料加密（SQLCipher、欄位加密、向量庫加密）
-- Discord / Google Meet 平台整合（`backend/integrations/` 目前只有介面）
+- Discord / LINE / Google Meet 平台整合（`backend/integrations/` 目前只有介面）。畫面上原本的 LINE、Google Classroom、部署模式切換是沒有後端的假介面，2026-12-12 已移除（理由與找回方式見 `.claude/DECISION-2026-12-12-remove-mock-ui.md`）
 - 說話者辨識（目前僅以「麥克風 = 自己、系統音訊 = 其他人」區分）
-- 多用戶與認證、LAN / Cloud 部署模式
+- 多用戶與認證、LAN / Cloud 部署模式（下一步：區網共用，主持人錄音、其他人以瀏覽器檢視逐字稿並問 AI 助手）
 - 對應 CI 中的 encryption / rag / session / api / discord 測試群組
