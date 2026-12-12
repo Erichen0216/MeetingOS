@@ -889,6 +889,16 @@
   .viewer-login-box button { padding: 10px; font-size: 14px; }
   .viewer-login-error { min-height: 16px; font-size: 12px; color: var(--danger); }
   .viewer-tabs { display: none; }
+  /* ── 參與者名單（區網共用 / 外出連線；services/presence.py）── */
+  .participants-btn { display: none; align-items: center; gap: 4px; margin-left: 8px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text-primary); font-size: 11px; cursor: pointer; font-family: inherit; white-space: nowrap; }
+  .participants-btn.show { display: inline-flex; }
+  .participants-overlay { position: fixed; inset: 0; z-index: 9990; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .participants-box { box-sizing: border-box; width: 100%; max-width: 760px; max-height: 80vh; overflow: auto; background: var(--bg-700); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+  .participants-box table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .participants-box th { text-align: left; color: var(--text-muted); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .participants-box td { padding: 8px; border-bottom: 1px solid var(--border); color: var(--text-primary); vertical-align: top; }
+  .participants-box td.dim { color: var(--text-muted); }
+  .participants-me { color: var(--accent); font-size: 11px; margin-left: 4px; }
   @media (max-width: 760px) {
     body.viewer .main { grid-template-columns: 1fr; padding-bottom: 52px; }
     body.viewer:not(.tab-ai) .right-panel { display: none; }
@@ -901,6 +911,11 @@
     body.viewer .subtitle-panel, body.viewer #subtitleBtn { display: none !important; }
     body.viewer .system-status { display: none; }
     body.viewer .viewer-logout, body.viewer .rec-status { white-space: nowrap; }
+  }
+  @media (max-width: 760px) {
+    /* 窄螢幕：參與者按鈕只顯示圖示與人數，標題列才放得下 */
+    .participants-btn .participants-label, .viewer-badge .viewer-badge-label { display: none; }
+    .participants-box td, .participants-box th { padding: 6px 4px; }
   }
 </style>
 </head>
@@ -916,8 +931,9 @@
     <span id="sysStatusText" style="font-size:11px">系統執行中</span>
   </div>
   <button class="sys-btn start" id="sysBtn" style="display:none;" onclick="toggleSystem()">▶ 啟動系統</button>
-  <span class="viewer-only viewer-badge" title="從區網共用連線：只能看分享的會議、問 AI 助手">👀 檢視模式</span>
+  <span class="viewer-only viewer-badge" title="從區網共用連線：只能看分享的會議、問 AI 助手">👀<span class="viewer-badge-label">&nbsp;檢視模式</span></span>
   <button class="viewer-only viewer-logout" onclick="viewerLogout()">登出</button>
+  <button class="participants-btn" id="participantsBtn" onclick="showParticipants()" title="目前在會議裡的人">👥<span class="participants-label"> 參與者</span> <span id="participantsCount">1</span></button>
 
   <!-- Theme Toggle -->
   <label class="theme-toggle" title="切換深色/淺色主題">
@@ -1127,24 +1143,32 @@ function showViewerLogin(message) {
   box.innerHTML = '<form class="viewer-login-box" onsubmit="event.preventDefault();viewerLogin()">' +
     '<div class="logo">⬡ MeetingOS</div>' +
     '<div class="viewer-login-title">會議逐字稿（檢視）</div>' +
-    '<div class="viewer-login-hint">請輸入主持人提供的密碼</div>' +
+    '<div class="viewer-login-hint">請輸入你的名稱與主持人提供的密碼（名稱會顯示在參與者名單與會議的進出紀錄）</div>' +
+    '<input type="text" id="vlName" maxlength="30" autocomplete="name" placeholder="你的名稱">' +
     '<input type="password" id="vlPassword" autocomplete="current-password" placeholder="密碼">' +
     '<button type="submit" class="btn-primary">進入</button>' +
     '<div id="vlError" class="viewer-login-error"></div></form>';
   document.body.appendChild(box);
   if (message) document.getElementById('vlError').textContent = message;
-  setTimeout(() => document.getElementById('vlPassword').focus(), 50);
+  const saved = localStorage.getItem('meetingos_viewer_name') || '';
+  document.getElementById('vlName').value = saved;
+  setTimeout(() => document.getElementById(saved ? 'vlPassword' : 'vlName').focus(), 50);
 }
 
 async function viewerLogin() {
   const input = document.getElementById('vlPassword');
+  const nameEl = document.getElementById('vlName');
   const err = document.getElementById('vlError');
   err.textContent = '';
+  const name = nameEl.value.trim();
+  if (!name) { err.textContent = '請輸入你的名稱'; nameEl.focus(); return; }
   try {
     const r = await fetch('/api/auth/login', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: input.value }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      // touch：iPad 的 Safari 會假裝是 Mac，用觸控螢幕判斷是平板
+      body: JSON.stringify({ password: input.value, name, touch: navigator.maxTouchPoints > 1 }),
     });
-    if (r.ok) { location.reload(); return; }
+    if (r.ok) { localStorage.setItem('meetingos_viewer_name', name); location.reload(); return; }
     const d = await r.json().catch(() => ({}));
     err.textContent = typeof d.detail === 'string' ? d.detail : '登入失敗';
   } catch (e) {
@@ -1170,6 +1194,71 @@ function showUnsharedRecordingNote() {
   document.getElementById('transcriptArea').innerHTML =
     '<div class="transcript-placeholder" style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">' +
     '主持人正在錄一場沒有分享的會議<br/>主持人分享後，重新整理頁面即可看到</div>';
+}
+
+// ── 參與者名單：主持人看完整欄位、檢視者看簡要（後端依入口決定回傳哪些欄位）──
+function setParticipantCount(n) {
+  document.getElementById('participantsCount').textContent = n;
+  document.getElementById('participantsBtn').classList.add('show');
+}
+
+function hideParticipantsButton() {
+  document.getElementById('participantsBtn').classList.remove('show');
+}
+
+function fmtWallClock(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return isNaN(d) ? '—' : d.toLocaleTimeString('zh-TW', { hour12: false });
+}
+
+async function showParticipants() {
+  const r = await fetch('/api/participants').catch(() => null);
+  const d = r && r.ok ? await r.json() : null;
+  if (!d) { toast('❌ 無法取得參與者名單', 'error'); return; }
+  setParticipantCount(d.count);
+  const full = !IS_VIEWER;
+  const head = full ? ['名稱', '角色', '裝置', '瀏覽器／系統', '連線方式', 'IP', '進入時間']
+                    : ['名稱', '角色', '裝置', '進入時間'];
+  const rows = d.participants.map(p => {
+    const name = esc(p.name) + (p.me ? '<span class="participants-me">（你）</span>' : '');
+    const cells = full
+      ? [name, esc(p.role), esc(p.device), esc(p.browser + '／' + p.os), esc(p.via), esc(p.ip), esc(fmtWallClock(p.joined_at))]
+      : [name, esc(p.role), esc(p.device), esc(fmtWallClock(p.joined_at))];
+    return '<tr>' + cells.map((c, i) => '<td' + (i && c === '—' ? ' class="dim"' : '') + '>' + c + '</td>').join('') + '</tr>';
+  }).join('');
+  let ov = document.getElementById('participantsOverlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'participantsOverlay';
+    ov.className = 'participants-overlay';
+    ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+    document.body.appendChild(ov);
+  }
+  ov.innerHTML = '<div class="participants-box">' +
+    '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">' +
+    '<div style="font-size:15px;font-weight:600;color:var(--text-primary)">👥 目前在會議裡（' + d.count + ' 人）</div>' +
+    '<button onclick="document.getElementById(\'participantsOverlay\').remove()" style="background:none;border:none;color:var(--text-secondary);font-size:18px;cursor:pointer">✕</button></div>' +
+    '<table><thead><tr>' + head.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<div style="font-size:10px;color:var(--text-muted);margin-top:8px">' +
+    (full ? '進入時間是這次開啟頁面的時間；主持人的進入時間是這場錄音的開始時間。裝置、瀏覽器依瀏覽器回報判斷，僅供參考。錄音中的進出會寫進匯出檔（不含 IP、瀏覽器與系統）'
+          : '進入時間是開啟頁面的時間。錄音中的進出會記錄在會議的匯出檔') + '</div></div>';
+}
+
+// 參與者按鈕：檢視者一律顯示；主持人開啟區網共用時才顯示
+async function refreshParticipantsButton() {
+  let show = IS_VIEWER;
+  if (!IS_VIEWER) {
+    const r = await fetch('/api/sharing').catch(() => null);
+    const st = r && r.ok ? await r.json() : null;
+    show = !!(st && st.enabled);
+  }
+  if (show) {
+    const p = await fetch('/api/participants').then(x => x.json()).catch(() => null);
+    setParticipantCount(p ? p.count : 1);
+  } else {
+    hideParticipantsButton();
+  }
 }
 
 // 手機等窄螢幕：逐字稿與 AI 助手分頁切換
@@ -1217,6 +1306,17 @@ let seconds = 0;
 // ── WebSocket ──────────────────────────────────
 let ws = null;
 let wsReconnectTimer = null;
+// 心跳：每 15 秒送 ping。後端對檢視者 45 秒沒收到任何訊息就當作已離開（參與者名單）——
+// 手機切到背景、頁面被瀏覽器暫存時，連線常常沒有正常關閉，伺服器察覺不到
+let wsPingTimer = null;
+const WS_PING_MS = 15000;
+
+// 離開頁面：主動關閉連線，參與者名單才能馬上知道；從瀏覽器的暫存回到頁面時重新連線
+window.addEventListener('pagehide', () => {
+  if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} ws = null; }
+  clearInterval(wsPingTimer);
+});
+window.addEventListener('pageshow', (e) => { if (e.persisted && !ws) connectWebSocket(); });
 const speakerColorMap = {};
 let speakerColorIndex = 0;
 
@@ -1238,9 +1338,13 @@ function connectWebSocket() {
     document.getElementById('wsDot').classList.add('connected');
     document.getElementById('wsLabel').textContent = '已連線';
     if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
+    clearInterval(wsPingTimer);
+    const sock = ws;
+    wsPingTimer = setInterval(() => { if (sock.readyState === WebSocket.OPEN) sock.send('ping'); }, WS_PING_MS);
   };
 
   ws.onmessage = (event) => {
+    if (event.data === 'pong') return;
     try {
       const data = JSON.parse(event.data);
       handleWSMessage(data);
@@ -1250,6 +1354,7 @@ function connectWebSocket() {
   };
 
   ws.onclose = () => {
+    clearInterval(wsPingTimer);
     if (IS_VIEWER) checkViewerSession();
     document.getElementById('wsDot').classList.remove('connected');
     document.getElementById('wsLabel').textContent = '離線';
@@ -1311,6 +1416,10 @@ function handleWSMessage(data) {
       break;
     case 'diarization':
       onDiarization(data);
+      break;
+    case 'participants':
+      setParticipantCount(data.count);
+      if (document.getElementById('participantsOverlay')) showParticipants();
       break;
     case 'post_transcription':
       onPostTranscription(data);
@@ -2640,6 +2749,8 @@ document.addEventListener('keydown', e => {
 
   // 第一次開啟：詢問是否啟用 AI 問答（API 金鑰）與 AI 即時校正（主持人）
   if (!IS_VIEWER) checkFirstRunSetup();
+  // 參與者按鈕：檢視者一律顯示；主持人開啟區網共用時顯示
+  refreshParticipantsButton();
 })();
 
 // ── 語音辨識模式選擇（第一次開啟的視窗與設定頁共用）──────────
@@ -3883,6 +3994,7 @@ async function applySharing() {
   const d = r ? await r.json().catch(() => ({})) : {};
   if (!r || !r.ok) { toast('❌ ' + (typeof d.detail === 'string' ? d.detail : '共用設定失敗'), 'error'); return; }
   renderSharing(d);
+  refreshParticipantsButton();
   if (!d.enabled) toast('區網共用已關閉', 'success');
   else toast(d.running ? '📡 區網共用已開啟' : '⚠️ 區網共用沒有啟動：' + (d.error || ''), d.running ? 'success' : 'error');
 }

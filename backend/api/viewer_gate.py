@@ -38,6 +38,7 @@ VIEWER_ROUTES = [
     ("GET", r"/api/meetings/[^/]+/download/[^/]+"),
     ("POST", r"/api/chat"),
     ("GET", r"/api/chat/meetings"),
+    ("GET", r"/api/participants"),
     ("WS", r"/ws/transcript"),
 ]
 

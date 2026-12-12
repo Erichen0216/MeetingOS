@@ -143,6 +143,12 @@ def export_transcript(meeting_id: str) -> Optional[dict]:
         lines.append(f"───────────────────────────────────────")
         lines.append(summary)
 
+        # 人員進出紀錄（區網共用 / 外出連線的檢視者；只有主持人一人時不加這一段）
+        from backend.services.presence import attendance
+        records = attendance(meeting_id)
+        if any(r["role"] != "主持人" for r in records):
+            lines.extend(_attendance_lines(records))
+
         txt_path = TRANSCRIPTS_DIR / f"{base_name}.txt"
         txt_path.write_text("\n".join(lines), encoding="utf-8")
 
@@ -158,6 +164,12 @@ def export_transcript(meeting_id: str) -> Optional[dict]:
                 "duration_sec": meeting.duration_sec,
             },
             "summary": summary,
+            "attendance": [
+                {"name": r["name"], "role": r["role"], "device": r["device"],
+                 "joined_at": iso_utc(r["joined_at"]), "left_at": iso_utc(r["left_at"]),
+                 "duration_sec": r["duration_sec"]}
+                for r in records
+            ],
             "segments": [
                 {
                     "id": seg.id,
@@ -195,6 +207,28 @@ def export_transcript(meeting_id: str) -> Optional[dict]:
         return None
     finally:
         session.close()
+
+
+def _fmt_duration(sec) -> str:
+    if sec is None:
+        return "未記錄"
+    m, s = divmod(int(sec), 60)
+    h, m = divmod(m, 60)
+    return (f"{h} 小時 " if h else "") + (f"{m} 分 " if h or m else "") + f"{s} 秒"
+
+
+def _attendance_lines(records: list) -> list:
+    """txt 的「人員進出紀錄」：每筆一行（本機時間）"""
+    people = len({(r["name"], r["role"], r["device"]) for r in records})
+    out = ["", "───────────────────────────────────────",
+           f"  👥 人員進出紀錄（{people} 人、{len(records)} 筆）",
+           "───────────────────────────────────────",
+           "名稱｜角色｜裝置｜進入｜離開｜停留"]
+    for r in records:
+        joined = to_local(r["joined_at"]).strftime("%Y/%m/%d %H:%M:%S")
+        left = to_local(r["left_at"]).strftime("%H:%M:%S") if r["left_at"] else "未記錄"
+        out.append(f"{r['name']}｜{r['role']}｜{r['device']}｜{joined}｜{left}｜{_fmt_duration(r['duration_sec'])}")
+    return out
 
 
 def generate_summary(segments: List[TranscriptSegment], meeting: Meeting) -> str:

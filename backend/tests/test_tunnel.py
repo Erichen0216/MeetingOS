@@ -111,7 +111,7 @@ def test_quick_tunnel_serves_external_viewers_then_stops(env):
             assert 'content="viewer"' in page.text and 'data-nostream="1"' in page.text
             assert page.headers["x-frame-options"] == "DENY"
             assert (await c.get("/api/meetings")).status_code == 401
-            r = await c.post("/api/auth/login", json={"password": LONG_PW})
+            r = await c.post("/api/auth/login", json={"password": LONG_PW, "name": "測試者"})
             assert r.status_code == 200
             assert "secure" in r.headers["set-cookie"].lower()      # 通道是 HTTPS → Secure cookie
             # Secure cookie 不會在 http 連線自動送出（瀏覽器那端是 HTTPS）→ 測試手動帶上
@@ -121,9 +121,9 @@ def test_quick_tunnel_serves_external_viewers_then_stops(env):
             assert (await c.get("/api/sharing", headers=ck)).status_code == 403   # 外部的人不能改共用設定
             # Host 被改成本機位址時：通道的公開網址仍算同源；其他網站一律拒絕
             pub = {"Origin": "https://fancy-words-here-test.trycloudflare.com"}
-            assert (await c.post("/api/auth/login", json={"password": LONG_PW}, headers=pub)).status_code == 200
+            assert (await c.post("/api/auth/login", json={"password": LONG_PW, "name": "測試者"}, headers=pub)).status_code == 200
             evil = {"Origin": "https://evil.example"}
-            assert (await c.post("/api/auth/login", json={"password": LONG_PW}, headers=evil)).status_code == 403
+            assert (await c.post("/api/auth/login", json={"password": LONG_PW, "name": "測試者"}, headers=evil)).status_code == 403
         await tunnel.stop()
         assert tunnel.status()["state"] == "off"
     asyncio.run(run())
@@ -216,7 +216,7 @@ def test_disabling_sharing_or_short_password_stops_tunnel(env):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as host:
             assert (await tunnel.start(app))["state"] == "running"
-            r = await host.put("/api/sharing", json={"password": SHORT_PW})
+            r = await host.put("/api/sharing", json={"password": SHORT_PW, "name": "測試者"})
             assert r.status_code == 200 and r.json()["external"]["state"] == "off"
             sharing.update(password=LONG_PW)
             assert (await tunnel.start(app))["state"] == "running"
@@ -289,10 +289,10 @@ def test_external_gate_locks_per_cf_ip(env):
     _enable()
     c = _gate("quick")
     for _ in range(sharing.MAX_FAILS):
-        c.post("/api/auth/login", json={"password": WRONG_PW}, headers={"CF-Connecting-IP": "198.51.100.1"})
-    locked = c.post("/api/auth/login", json={"password": LONG_PW}, headers={"CF-Connecting-IP": "198.51.100.1"})
+        c.post("/api/auth/login", json={"password": WRONG_PW, "name": "測試者"}, headers={"CF-Connecting-IP": "198.51.100.1"})
+    locked = c.post("/api/auth/login", json={"password": LONG_PW, "name": "測試者"}, headers={"CF-Connecting-IP": "198.51.100.1"})
     assert locked.status_code == 429
-    other = c.post("/api/auth/login", json={"password": LONG_PW}, headers={"CF-Connecting-IP": "198.51.100.2"})
+    other = c.post("/api/auth/login", json={"password": LONG_PW, "name": "測試者"}, headers={"CF-Connecting-IP": "198.51.100.2"})
     assert other.status_code == 200                   # 別人不受影響
 
 
@@ -300,8 +300,8 @@ def test_external_gate_ignores_invalid_cf_ip(env):
     _enable()
     c = _gate("quick")
     for i in range(sharing.MAX_FAILS):               # 標頭不是合法 IP：共用同一個鎖定計數
-        c.post("/api/auth/login", json={"password": WRONG_PW}, headers={"CF-Connecting-IP": f"x{i}"})
-    assert c.post("/api/auth/login", json={"password": LONG_PW},
+        c.post("/api/auth/login", json={"password": WRONG_PW, "name": "測試者"}, headers={"CF-Connecting-IP": f"x{i}"})
+    assert c.post("/api/auth/login", json={"password": LONG_PW, "name": "測試者"},
                   headers={"CF-Connecting-IP": "nonsense"}).status_code == 429
 
 
@@ -309,8 +309,8 @@ def test_lan_gate_ignores_spoofed_cf_ip(env):
     _enable()
     c = _gate("")
     for i in range(sharing.MAX_FAILS):               # 區網的人換假標頭也逃不過鎖定
-        c.post("/api/auth/login", json={"password": WRONG_PW}, headers={"CF-Connecting-IP": f"198.51.100.{i}"})
-    r = c.post("/api/auth/login", json={"password": LONG_PW}, headers={"CF-Connecting-IP": "198.51.100.99"})
+        c.post("/api/auth/login", json={"password": WRONG_PW, "name": "測試者"}, headers={"CF-Connecting-IP": f"198.51.100.{i}"})
+    r = c.post("/api/auth/login", json={"password": LONG_PW, "name": "測試者"}, headers={"CF-Connecting-IP": "198.51.100.99"})
     assert r.status_code == 429
     page = c.get("/")
     assert 'data-nostream="0"' in page.text and page.headers["x-frame-options"] == "DENY"
@@ -320,10 +320,10 @@ def test_external_global_lock_across_ips(env):
     _enable()
     c = _gate("quick")
     for i in range(sharing.EXT_MAX_FAILS):
-        c.post("/api/auth/login", json={"password": WRONG_PW}, headers={"CF-Connecting-IP": f"203.0.113.{i}"})
-    r = c.post("/api/auth/login", json={"password": LONG_PW}, headers={"CF-Connecting-IP": "192.0.2.50"})
+        c.post("/api/auth/login", json={"password": WRONG_PW, "name": "測試者"}, headers={"CF-Connecting-IP": f"203.0.113.{i}"})
+    r = c.post("/api/auth/login", json={"password": LONG_PW, "name": "測試者"}, headers={"CF-Connecting-IP": "192.0.2.50"})
     assert r.status_code == 429                       # 外部全部暫停
-    lan = _gate("").post("/api/auth/login", json={"password": LONG_PW})
+    lan = _gate("").post("/api/auth/login", json={"password": LONG_PW, "name": "測試者"})
     assert lan.status_code == 200                     # 區網不受影響
 
 

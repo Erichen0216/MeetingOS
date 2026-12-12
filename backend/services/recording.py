@@ -22,6 +22,7 @@ from backend.core.local_audio import LocalAudioCapture
 from backend.api import transcript as transcript_api
 from backend.services import diarization as diarization_service
 from backend.services import post_transcription
+from backend.services import presence
 from backend.services import sharing
 
 logger = logging.getLogger("meetingos")
@@ -449,6 +450,9 @@ async def _start_local_recording(body: dict = None) -> dict:
         logger.error("Local recording aborted: no audio device could be opened.")
         return {"error": "無法開啟任何錄音裝置（麥克風與系統音訊皆失敗），請到設定檢查裝置", "ok": False}
 
+    # 人員進出紀錄：主持人與目前在線上的檢視者從現在算起（services/presence.py）
+    presence.meeting_started(current_meeting_id)
+
     # 推送 meeting_start 事件
     await transcript_api.broadcast_meeting_event("meeting_start", {
         "meeting_id": current_meeting_id,
@@ -574,6 +578,9 @@ async def _stop_local_recording() -> dict:
         if unfinished:
             logger.warning(f"{len(unfinished)} correction(s) still running after {CORRECTION_WAIT_ON_STOP_SEC:.0f}s; "
                            f"export may contain uncorrected text.")
+
+    # 人員進出紀錄：還在的人以現在結束（匯出檔在停止之後產生，才會有完整的紀錄）
+    presence.meeting_stopped(current_meeting_id)
 
     # 更新會議狀態
     empty = False

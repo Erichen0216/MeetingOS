@@ -10,7 +10,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from backend.services import sharing, tunnel
+from backend.services import presence, sharing, tunnel
 
 router = APIRouter(tags=["sharing"])
 
@@ -25,15 +25,25 @@ def require_host(request: Request) -> None:
 
 class LoginBody(BaseModel):
     password: str = Field(max_length=200)
+    name: str = Field(default="", max_length=200)     # 參與者名稱（必填，見下方檢查）
+    touch: bool = False                               # 觸控螢幕（判斷 iPad：它的 Safari 會假裝是 Mac）
+
+
+VIA = {"": "區網", "quick": "外出（臨時網址）", "named": "外出（固定網址）"}
 
 
 @router.post("/api/auth/login")
 def login(body: LoginBody, request: Request, response: Response):
     if not sharing.is_viewer(request):
         raise HTTPException(status_code=400, detail="主持人不需要登入")
+    name = presence.clean_name(body.name)
+    if not name:
+        raise HTTPException(status_code=400, detail="請輸入你的名稱")
     # 外部入口的 client 已換成 CF-Connecting-IP（api/viewer_gate.py）
     ip = request.client.host if request.client else "?"
-    result, extra = sharing.login(ip, body.password, external=bool(sharing.external_mode(request)))
+    mode = sharing.external_mode(request)
+    profile = presence.make_profile(name, request.headers.get("user-agent", ""), body.touch, VIA.get(mode, "外出"), ip)
+    result, extra = sharing.login(ip, body.password, external=bool(mode), profile=profile)
     if result == "disabled":
         raise HTTPException(status_code=403, detail="主持人目前沒有開啟區網共用")
     if result == "locked":
@@ -46,9 +56,11 @@ def login(body: LoginBody, request: Request, response: Response):
 
 
 @router.post("/api/auth/logout")
-def logout(request: Request, response: Response):
+async def logout(request: Request, response: Response):
+    from backend.api import transcript as transcript_api
     sharing.logout(request.cookies.get(sharing.COOKIE))
     response.delete_cookie(sharing.COOKIE, path="/")
+    await transcript_api.close_invalid_viewers()     # 這位的即時推送一併中斷、從名單移除
     return {"ok": True}
 
 
@@ -56,7 +68,19 @@ def logout(request: Request, response: Response):
 def me(request: Request):
     if not sharing.is_viewer(request):
         return {"role": "host", "logged_in": True}
-    return {"role": "viewer", "logged_in": sharing.valid_session(request.cookies.get(sharing.COOKIE))}
+    key = sharing.session_key(request.cookies.get(sharing.COOKIE))
+    profile = sharing.session_profile(key) or {}
+    return {"role": "viewer", "logged_in": key is not None, "name": profile.get("name", "")}
+
+
+# ── 參與者名單（主持人看完整、檢視者看簡要；services/presence.py）──────────────────────────
+
+@router.get("/api/participants")
+async def get_participants(request: Request):
+    if sharing.is_viewer(request):
+        me = sharing.session_key(request.cookies.get(sharing.COOKIE))
+        return {"count": presence.count(), "participants": presence.participants(full=False, me=me)}
+    return {"count": presence.count(), "participants": presence.participants(full=True)}
 
 
 # ── 主持人：共用設定 ──────────────────────────
@@ -87,6 +111,8 @@ async def update_sharing(body: SharingUpdate, request: Request):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     await sharing.apply_listener(request.app)
+    from backend.api import transcript as transcript_api
+    await transcript_api.close_invalid_viewers()     # 改密碼 / 關閉共用：已連著的檢視者立即中斷
     # 關閉共用、改成不夠長的密碼 → 外出連線一併關閉（連線失敗的錯誤狀態也一起清掉）
     if tunnel.can_start(sharing.load()):
         await tunnel.stop()

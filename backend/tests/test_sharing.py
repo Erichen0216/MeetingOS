@@ -26,7 +26,7 @@ from backend.api.viewer_gate import PUBLIC, VIEWER_ROUTES, ViewerGate
 from backend.db.database import get_session, init_db
 from backend.db.models import Meeting, TranscriptSegment
 from backend.main import app
-from backend.services import recording, sharing
+from backend.services import presence, recording, sharing
 
 PASSWORD = "correct-horse-1"  # pragma: allowlist secret（測試用的假密碼）
 
@@ -40,6 +40,8 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(sharing, "_sessions", {})
     monkeypatch.setattr(sharing, "_fails", {})
     monkeypatch.setattr(sharing, "_shared_cache", {})
+    monkeypatch.setattr(transcript_api, "_viewer_keys", {})
+    presence.reset()
     init_db()
     s = get_session()
     s.query(TranscriptSegment).delete()
@@ -60,7 +62,7 @@ def _viewer(login=True) -> TestClient:
     """共用入口（不啟動生命週期：不建立語音管線、不開真的 port）"""
     c = TestClient(ViewerGate(app))
     if login:
-        r = c.post("/api/auth/login", json={"password": PASSWORD})
+        r = c.post("/api/auth/login", json={"password": PASSWORD, "name": "測試者"})
         assert r.status_code == 200, r.text
     return c
 
@@ -107,7 +109,7 @@ def test_password_rules_and_only_hash_is_stored(env):
 def test_login_disabled_until_host_enables(env):
     sharing.update(password=PASSWORD)
     assert sharing.login("1.2.3.4", PASSWORD) == ("disabled", None)
-    r = _viewer(login=False).post("/api/auth/login", json={"password": PASSWORD})
+    r = _viewer(login=False).post("/api/auth/login", json={"password": PASSWORD, "name": "測試者"})
     assert r.status_code == 403
 
 
@@ -121,12 +123,12 @@ def test_lockout_after_five_wrong_passwords(enabled):
 
 def test_wrong_password_via_api_and_cookie_attributes(enabled):
     c = _viewer(login=False)
-    assert c.post("/api/auth/login", json={"password": "nope"}).status_code == 401  # pragma: allowlist secret
-    r = c.post("/api/auth/login", json={"password": PASSWORD})
+    assert c.post("/api/auth/login", json={"password": "nope", "name": "測試者"}).status_code == 401  # pragma: allowlist secret
+    r = c.post("/api/auth/login", json={"password": PASSWORD, "name": "測試者"})
     assert r.status_code == 200
     cookie = r.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=strict" in cookie and sharing.COOKIE in cookie
-    assert c.get("/api/auth/me").json() == {"role": "viewer", "logged_in": True}
+    assert c.get("/api/auth/me").json() == {"role": "viewer", "logged_in": True, "name": "測試者"}
     c.post("/api/auth/logout")
     assert c.get("/api/meetings").status_code == 401
 
@@ -137,7 +139,7 @@ def test_changing_password_or_disabling_logs_everyone_out(enabled):
     sharing.update(password="another-pass-2")  # pragma: allowlist secret
     assert c.get("/api/meetings").status_code == 401
     c2 = TestClient(ViewerGate(app))
-    assert c2.post("/api/auth/login", json={"password": "another-pass-2"}).status_code == 200  # pragma: allowlist secret
+    assert c2.post("/api/auth/login", json={"password": "another-pass-2", "name": "測試者"}).status_code == 200  # pragma: allowlist secret
     sharing.update(enabled=False)
     assert c2.get("/api/meetings").status_code == 401
 
@@ -149,8 +151,8 @@ def test_page_marks_viewer_role_and_login_state(enabled):
     html = c.get("/").text
     assert '<meta name="meetingos-role" content="viewer" data-logged-in="0" data-nostream="0">' in html
     assert c.get("/api/meetings").status_code == 401
-    assert c.get("/api/auth/me").json() == {"role": "viewer", "logged_in": False}
-    c.post("/api/auth/login", json={"password": PASSWORD})
+    assert c.get("/api/auth/me").json() == {"role": "viewer", "logged_in": False, "name": ""}
+    c.post("/api/auth/login", json={"password": PASSWORD, "name": "測試者"})
     assert 'data-logged-in="1"' in c.get("/").text
     assert '<meta name="meetingos-role"' not in _host().get("/").text   # 主持人入口不標記
 
@@ -333,9 +335,13 @@ def test_status_for_viewer(enabled, monkeypatch):
 class _FakeWS:
     def __init__(self):
         self.sent = []
+        self.closed = None
 
     async def send_text(self, text):
         self.sent.append(json.loads(text))
+
+    async def close(self, code=1000):
+        self.closed = code
 
 
 def test_websocket_pushes_only_shared_meeting_events_to_viewers(enabled, monkeypatch):
@@ -344,6 +350,8 @@ def test_websocket_pushes_only_shared_meeting_events_to_viewers(enabled, monkeyp
     host_ws, viewer_ws = _FakeWS(), _FakeWS()
     monkeypatch.setattr(transcript_api, "_clients", {host_ws, viewer_ws})
     monkeypatch.setattr(transcript_api, "_viewers", {viewer_ws})
+    _, token = sharing.login("1.2.3.4", PASSWORD, profile={"name": "甲"})
+    monkeypatch.setattr(transcript_api, "_viewer_keys", {viewer_ws: sharing.session_key(token)})
     msgs = [
         {"type": "transcript", "meeting_id": a, "segment": {}},
         {"type": "transcript", "meeting_id": b, "segment": {}},
@@ -373,7 +381,8 @@ def test_viewer_websocket_cannot_report_record_status(enabled, monkeypatch):
     with _viewer().websocket_connect("/ws/transcript") as ws:
         ws.send_text(json.dumps({"type": "record_status", "recording": True}))
         ws.send_text("ping")
-        assert ws.receive_text() == "pong"
+        while (msg := ws.receive_text()) != "pong":      # 先收到參與者人數的更新
+            assert json.loads(msg)["type"] == "participants"
     assert calls == []
 
 
@@ -384,14 +393,14 @@ def test_host_sharing_api_and_share_toggle(env):
     st = h.get("/api/sharing").json()
     assert st["enabled"] is False and st["has_password"] is False and st["share_new_meetings"] is True
     assert h.put("/api/sharing", json={"enabled": True}).status_code == 400          # 沒密碼
-    assert h.put("/api/sharing", json={"password": "short"}).status_code == 400  # pragma: allowlist secret
+    assert h.put("/api/sharing", json={"password": "short", "name": "測試者"}).status_code == 400  # pragma: allowlist secret
     r = h.put("/api/sharing", json={"password": PASSWORD, "share_new_meetings": False})
     assert r.status_code == 200 and r.json()["has_password"] and r.json()["share_new_meetings"] is False
     b = _meeting("沒分享的", False)
     assert h.patch(f"/api/meetings/{b}/shared", json={"shared": True}).json()["shared"] is True
     assert h.get(f"/api/meetings/{b}").json()["shared"] is True
     assert h.patch("/api/meetings/nope/shared", json={"shared": True}).status_code == 404
-    assert h.post("/api/auth/login", json={"password": PASSWORD}).status_code == 400   # 主持人不需登入
+    assert h.post("/api/auth/login", json={"password": PASSWORD, "name": "測試者"}).status_code == 400   # 主持人不需登入
 
 
 def test_sharing_api_rejects_viewer_even_without_gate(enabled):
@@ -535,7 +544,7 @@ def test_listener_starts_serves_viewers_and_stops(env):
         async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as c:
             assert (await c.get("/api/meetings")).status_code == 401
             assert 'content="viewer"' in (await c.get("/")).text
-            assert (await c.post("/api/auth/login", json={"password": PASSWORD})).status_code == 200
+            assert (await c.post("/api/auth/login", json={"password": PASSWORD, "name": "測試者"})).status_code == 200
             assert (await c.get("/api/meetings")).status_code == 200
             assert (await c.post("/api/local-recording/stop")).status_code == 403
         await sharing.stop_listener()

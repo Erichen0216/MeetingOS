@@ -50,7 +50,7 @@ def _bind_host() -> str:
     return os.environ.get("MEETINGOS_SHARING_BIND", "0.0.0.0")
 
 _lock = threading.Lock()
-_sessions: dict = {}                 # sha256(token) → 到期時間
+_sessions: dict = {}                 # sha256(token) → {"exp": 到期時間, 名稱與裝置等（login 的 profile）}
 _fails: dict = {}                    # IP → [連續失敗次數, 鎖定到]
 _ext_fails: list = []                # 外部登入失敗的時間
 _ext_lock_until = 0.0
@@ -186,9 +186,10 @@ def update_tunnel(mode: Optional[str] = None, token: Optional[str] = None, hostn
 
 # ── 登入 ──────────────────────────
 
-def login(ip: str, password: str, external: bool = False):
+def login(ip: str, password: str, external: bool = False, profile: Optional[dict] = None):
     """回傳 ("ok", token) / ("wrong", 剩餘次數) / ("locked", 剩餘秒數) / ("disabled", None)
-    external：從外部入口登入，另外計入外部登入的總量鎖定"""
+    external：從外部入口登入，另外計入外部登入的總量鎖定
+    profile：參與者資料（名稱、裝置等，services/presence.py），隨登入保存在記憶體"""
     global _ext_lock_until
     d = load()
     if not (d["enabled"] and d["salt"] and d["hash"]):
@@ -220,7 +221,8 @@ def login(ip: str, password: str, external: bool = False):
             return "wrong", MAX_FAILS - fails
         _fails.pop(ip, None)
         token = secrets.token_urlsafe(32)
-        _sessions[_token_key(token)] = now + SESSION_TTL_SEC
+        _sessions[_token_key(token)] = {**(profile or {}), "exp": now + SESSION_TTL_SEC,
+                                        "pid": secrets.token_hex(4), "login_at": now}
         _purge(now)
     logger.info("Viewer logged in.")
     return "ok", token
@@ -231,7 +233,7 @@ def _token_key(token: str) -> str:
 
 
 def _purge(now: float) -> None:
-    for k in [k for k, exp in _sessions.items() if exp <= now]:
+    for k in [k for k, s in _sessions.items() if s["exp"] <= now]:
         del _sessions[k]
 
 
@@ -239,8 +241,26 @@ def valid_session(token: Optional[str]) -> bool:
     if not token:
         return False
     with _lock:
-        exp = _sessions.get(_token_key(token))
-        return exp is not None and exp > time.time()
+        s = _sessions.get(_token_key(token))
+        return s is not None and s["exp"] > time.time()
+
+
+def session_key(token: Optional[str]) -> Optional[str]:
+    """有效的登入 → 它在伺服器端的代號（token 的雜湊）；無效 → None"""
+    return _token_key(token) if valid_session(token) else None
+
+
+def session_alive(key: Optional[str]) -> bool:
+    with _lock:
+        s = _sessions.get(key) if key else None
+        return s is not None and s["exp"] > time.time()
+
+
+def session_profile(key: Optional[str]) -> Optional[dict]:
+    """登入時保存的參與者資料（不含到期時間）"""
+    with _lock:
+        s = _sessions.get(key) if key else None
+        return {k: v for k, v in s.items() if k != "exp"} if s else None
 
 
 def logout(token: Optional[str]) -> None:

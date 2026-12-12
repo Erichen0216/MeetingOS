@@ -73,7 +73,7 @@ jobs:
               pytest backend/tests/test_security.py -v --tb=short --cov=backend.core.safe_path --cov=backend.api.origin_guard --cov-report=html
               ;;
             api)
-              pytest backend/tests/test_settings_api.py backend/tests/test_chat_api.py backend/tests/test_recording_recovery.py backend/tests/test_transcript_edit.py backend/tests/test_file_transcription.py backend/tests/test_post_transcription.py backend/tests/test_sharing.py backend/tests/test_tunnel.py -v --tb=short --cov=backend.api --cov=backend.services.sharing --cov=backend.services.tunnel --cov-report=html
+              pytest backend/tests/test_settings_api.py backend/tests/test_chat_api.py backend/tests/test_recording_recovery.py backend/tests/test_transcript_edit.py backend/tests/test_file_transcription.py backend/tests/test_post_transcription.py backend/tests/test_sharing.py backend/tests/test_tunnel.py backend/tests/test_participants.py -v --tb=short --cov=backend.api --cov=backend.services.sharing --cov=backend.services.tunnel --cov=backend.services.presence --cov-report=html
               ;;
             core)
               # 會後分辨說話者、語音辨識模式、時間格式；test_ci_matrix 檢查每個測試檔都有列在這個步驟

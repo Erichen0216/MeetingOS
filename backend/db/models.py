@@ -34,6 +34,8 @@ class Meeting(Base):
     shared = Column(Boolean, nullable=False, default=False, server_default="0")
 
     segments = relationship("TranscriptSegment", back_populates="meeting", cascade="all, delete-orphan")
+    # 人員進出紀錄（services/presence.py）：刪除會議時一併刪除
+    attendance = relationship("MeetingAttendance", cascade="all, delete-orphan")
 
     def to_dict(self):
         return {
@@ -83,3 +85,18 @@ class TranscriptSegment(Base):
             "language": self.language,
             "created_at": iso_utc(self.created_at),
         }
+
+
+class MeetingAttendance(Base):
+    """人員進出紀錄：錄音中每次進入 / 離開一筆（services/presence.py、.claude/SPEC-2026-12-13-participants.md）。
+    不存 IP、瀏覽器、系統：匯出檔會放這些紀錄，而檢視者也能下載匯出檔"""
+    __tablename__ = "meeting_attendance"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    meeting_id = Column(String(36), ForeignKey("meetings.id"), nullable=False, index=True)
+    participant = Column(String(16), nullable=False)    # 每次登入隨機產生的代號（主持人為 host）
+    role = Column(String(10), nullable=False)           # host / viewer
+    name = Column(String(60), nullable=False)
+    device = Column(String(10), nullable=False)         # 手機 / 平板 / 電腦 / 其他
+    joined_at = Column(DateTime, nullable=False)        # UTC
+    left_at = Column(DateTime, nullable=True)           # 程式當機等沒有記到時為空
