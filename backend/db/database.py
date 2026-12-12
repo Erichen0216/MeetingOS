@@ -44,6 +44,7 @@ def init_db():
 _ADDED_COLUMNS = {
     "meetings": {
         "shared": "BOOLEAN NOT NULL DEFAULT 0",     # 區網共用（2026-12-12）；舊會議預設不分享
+        "folder": "VARCHAR(500)",                   # 會議資料夾的完整路徑（2026-12-13）；匯出時才建立
     },
 }
 

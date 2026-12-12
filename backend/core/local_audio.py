@@ -75,7 +75,8 @@ class LocalAudioCapture:
 
     def __init__(self, on_chunk: Optional[Callable] = None,
                  on_partial: Optional[Callable] = None,
-                 on_device_error: Optional[Callable] = None):
+                 on_device_error: Optional[Callable] = None,
+                 on_audio: Optional[Callable] = None):
         """
         on_chunk(track: str, audio: np.ndarray, speaker_name: str, start_ago: float, forced: bool)
           track: "mic" 或 "system"
@@ -87,8 +88,11 @@ class LocalAudioCapture:
           這一句（到目前為止）。只用來顯示暫定文字，這句說完後仍會以 on_chunk 送出。
         on_device_error(track)：錄音中這一軌的裝置讀取失敗（拔除、停用、驅動錯誤），
           讀取執行緒已結束。原本只寫 log，畫面仍顯示錄音中、實際已收不到聲音。
+        on_audio(track, audio)：送給切句器的每一段 16 kHz 聲音（含系統安靜時補的靜音、不含暫停期間），
+          時間軸與逐字稿相同；用來存會議的錄音檔（services/media.py）
         """
         self.on_chunk = on_chunk
+        self.on_audio = on_audio
         self.on_partial = on_partial
         self.on_device_error = on_device_error
         self._last_partial = {"mic": 0.0, "system": 0.0}   # 受 _seg_lock 保護
@@ -581,6 +585,7 @@ class LocalAudioCapture:
         if n > 0:
             silence = np.zeros(n, dtype=np.float32)
             self._segmenters[track].feed(silence)
+            self._keep_audio(track, silence)
             self._padded_until[track] = now
             if track == "system":
                 self._remember_system(silence)
@@ -607,6 +612,15 @@ class LocalAudioCapture:
             audio = to_16k_mono(raw, self._loopback_rate, self._loopback_channels)
             self._remember_system(audio)
         self._segmenters[track].feed(audio)
+        self._keep_audio(track, audio)
+
+    def _keep_audio(self, track: str, audio: np.ndarray):
+        if self.on_audio is None:
+            return
+        try:
+            self.on_audio(track, audio)
+        except Exception as e:
+            logger.warning(f"Audio keep callback error ({track}): {type(e).__name__}")
 
     def _finish_all(self):
         """停止 / 暫停：把兩軌緩衝中剩下的語音送出（系統音訊先，見 _release_held_mic）"""

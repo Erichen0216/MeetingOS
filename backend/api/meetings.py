@@ -84,14 +84,19 @@ def rename_meeting(meeting_id: str, body: MeetingUpdate):
             raise HTTPException(status_code=404, detail="找不到這場會議")
         meeting.title = title
         session.commit()
-        return meeting.to_dict()
+        result = meeting.to_dict()
     finally:
         session.close()
+    # 會議資料夾一起改名（錄音、背景轉逐字稿進行中不改；services/meeting_files.py）
+    from backend.services import meeting_files
+    meeting_files.rename_folder(meeting_id)
+    return result
 
 
 @router.delete("/{meeting_id}")
-async def delete_meeting(meeting_id: str):
-    """刪除會議與它的逐字稿、檢索索引（匯出的檔案在「檔案」中另外管理）。錄音中的那一場不能刪"""
+async def delete_meeting(meeting_id: str, delete_files: bool = False):
+    """刪除會議與它的逐字稿、檢索索引。錄音中的那一場不能刪。
+    delete_files：一併刪除會議資料夾裡程式產生的檔案（逐字稿、錄音、錄影…；使用者自己放的檔案保留）"""
     from backend.services import recording as recording_service
     from backend.services import file_transcription
     if meeting_id == recording_service.current_meeting_id:
@@ -102,8 +107,13 @@ async def delete_meeting(meeting_id: str):
     # 順序反過來時，刪除進行中背景轉錄仍可能寫入一句，留下沒有會議的段落
     from backend.services import post_transcription
     post_transcription.discard(meeting_id)
+    folder = await run_in_threadpool(_meeting_folder, meeting_id)
     if not await run_in_threadpool(_delete_meeting_rows, meeting_id):
         raise HTTPException(status_code=404, detail="找不到這場會議")
+    from backend.services import media, meeting_files
+    media.discard(meeting_id)                     # 還沒處理完的錄音、錄影暫存
+    if delete_files:
+        await run_in_threadpool(meeting_files.delete_generated, folder)
     from backend.services import diarization as diarization_service
     diarization_service.discard(meeting_id)       # 還沒分析的暫存語句
     # 與新增索引排在同一個執行緒（先後順序）：原本在另一個執行緒刪除，排隊中的新增索引
@@ -111,6 +121,18 @@ async def delete_meeting(meeting_id: str):
     # 已刪除的內容永久留在檢索資料中。在背景執行，不讓使用者等模型載入
     _in_background(recording_service.delete_meeting_index_async(meeting_id))
     return {"status": "ok", "deleted": meeting_id}
+
+
+def _meeting_folder(meeting_id: str):
+    from backend.db.database import get_session
+    from backend.db.models import Meeting
+    from backend.services import meeting_files
+    session = get_session()
+    try:
+        m = session.get(Meeting, meeting_id)
+        return meeting_files.get_folder(m) if m else None
+    finally:
+        session.close()
 
 
 def _delete_meeting_rows(meeting_id: str) -> bool:
@@ -278,30 +300,34 @@ def get_exports(meeting_id: str, request: Request):
         found = export.find_export(_visible_meeting(session, meeting_id, request))
     finally:
         session.close()
-    return {"exported": True, **found} if found else {"exported": False}
+    # 不回傳伺服器上的資料夾路徑（檢視者也會呼叫）
+    return {"exported": True, **{k: v for k, v in found.items() if k != "dir"}} if found else {"exported": False}
 
 
 @router.get("/{meeting_id}/download/{filename}")
 def download_export(meeting_id: str, filename: str, request: Request):
     """下載匯出的檔案"""
     from fastapi.responses import FileResponse
-    from backend.config import DATA_DIR
+    from backend.core import export
     from backend.core.safe_path import safe_child
-    if sharing.is_viewer(request):
-        # 檢視者：只能下載分享的會議、且確實是這場會議的匯出檔（檔名不能拿來下載別場的）
-        from backend.core import export
-        from backend.db.database import get_session
-        session = get_session()
-        try:
-            found = export.find_export(_visible_meeting(session, meeting_id, request))
-        finally:
-            session.close()
-        if not found or filename not in (found["txt_name"], found["json_name"]):
-            raise HTTPException(status_code=404, detail="檔案不存在")
-        file_path = safe_child(export.TRANSCRIPTS_DIR, filename)
-    else:
-        # 只允許 transcripts 資料夾內的單一檔名（擋下 ..\..\.env 這類跳出資料夾的路徑）
-        file_path = safe_child(DATA_DIR / "transcripts", filename)
+    from backend.db.database import get_session
+    # 只能下載這場會議的匯出檔（逐字稿 txt / json）：會議資料夾或舊的 transcripts 資料夾，
+    # 並核對 JSON 內的會議 ID（檔名不能拿來下載別場的）。檢視者另外限分享的會議
+    session = get_session()
+    try:
+        if sharing.is_viewer(request):
+            meeting = _visible_meeting(session, meeting_id, request)
+        else:
+            from backend.db.models import Meeting
+            meeting = session.get(Meeting, meeting_id)
+            if meeting is None:
+                raise HTTPException(status_code=404, detail="檔案不存在")
+        found = export.find_export(meeting)
+    finally:
+        session.close()
+    if not found or filename not in (found["txt_name"], found["json_name"]):
+        raise HTTPException(status_code=404, detail="檔案不存在")
+    file_path = safe_child(found["dir"], filename)
     if file_path is None or not file_path.is_file():
         raise HTTPException(status_code=404, detail="檔案不存在")
     return FileResponse(

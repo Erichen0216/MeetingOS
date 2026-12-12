@@ -5,6 +5,7 @@
 """
 
 import asyncio
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -248,7 +249,7 @@ def test_analysis_updates_existing_export(enabled, db, monkeypatch):
     mid = _exported_meeting(db)
     a, b = _segment(db, mid, "系統音訊", 1), _segment(db, mid, "系統音訊", 2)
     out = export.export_transcript(mid)
-    txt = enabled / "transcripts" / out["txt_name"]
+    txt = Path(out["txt_path"])
     assert "說話者 1" not in txt.read_text(encoding="utf-8")
     service.begin(mid)
     service.add(mid, a, np.ones(RATE, np.float32))
@@ -272,6 +273,7 @@ def test_analysis_does_not_create_export(enabled, db, monkeypatch):
     done = _run_analysis(monkeypatch, mid, {a: 1, b: 2})
     assert done["reexported"] is False
     assert not list((enabled / "transcripts").iterdir())
+    assert not list((enabled / "data" / "meetings").rglob("逐字稿*"))
 
 
 def test_exports_run_one_at_a_time(monkeypatch):

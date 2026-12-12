@@ -68,8 +68,15 @@ def export_base_name(meeting) -> str:
 
 
 def find_export(meeting) -> Optional[dict]:
-    """這場會議最近一次匯出的檔案：檔名由會議推得，並核對 JSON 內記錄的會議 ID（同名檔案不會被當成這場的）。
-    沒有匯出過 → None。回傳 {txt_name, json_name, summary}"""
+    """這場會議最近一次匯出的檔案，並核對 JSON 內記錄的會議 ID（同名檔案不會被當成這場的）。
+    先找會議資料夾（2026-12-13 起），再找舊的 transcripts 資料夾（檔名由會議推得）。
+    沒有匯出過 → None。回傳 {txt_name, json_name, summary, dir}"""
+    from backend.services import meeting_files
+    folder = meeting_files.get_folder(meeting)
+    if folder is not None and (folder / meeting_files.JSON).is_file():
+        found = _check_export(meeting, folder / meeting_files.JSON, folder / meeting_files.TXT)
+        if found:
+            return found
     from backend.core.safe_path import safe_child
     if not meeting.started_at:
         return None
@@ -78,6 +85,10 @@ def find_export(meeting) -> Optional[dict]:
     txt_path = safe_child(TRANSCRIPTS_DIR, f"{base}.txt")
     if json_path is None or not json_path.is_file():
         return None
+    return _check_export(meeting, json_path, txt_path)
+
+
+def _check_export(meeting, json_path, txt_path) -> Optional[dict]:
     try:
         data = json.loads(json_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -88,6 +99,7 @@ def find_export(meeting) -> Optional[dict]:
         "json_name": json_path.name,
         "txt_name": txt_path.name if txt_path is not None and txt_path.is_file() else None,
         "summary": data.get("summary") or "",
+        "dir": json_path.parent,
     }
 
 
@@ -124,8 +136,11 @@ def _export_transcript(meeting_id: str) -> Optional[dict]:
             logger.warning(f"No segments for meeting: {meeting_id}")
             return None
 
-        # 檔名
-        base_name = export_base_name(meeting)
+        # 會議資料夾（每場會議一個：逐字稿、錄音、錄影、人員進出紀錄；services/meeting_files.py）
+        from backend.services import meeting_files
+        folder = meeting_files.ensure_folder(meeting_id)
+        if folder is None:
+            return None
 
         # ── 產生 TXT ─────────────────────
         lines = []
@@ -160,8 +175,10 @@ def _export_transcript(meeting_id: str) -> Optional[dict]:
         if any(r["role"] != "主持人" for r in records):
             lines.extend(_attendance_lines(records))
 
-        txt_path = TRANSCRIPTS_DIR / f"{base_name}.txt"
+        txt_path = folder / meeting_files.TXT
         txt_path.write_text("\n".join(lines), encoding="utf-8")
+        if any(r["role"] != "主持人" for r in records):
+            _write_attendance_csv(folder / meeting_files.ATTENDANCE_CSV, records)
 
         # ── 產生 JSON ────────────────────
         json_data = {
@@ -196,13 +213,13 @@ def _export_transcript(meeting_id: str) -> Optional[dict]:
             ],
         }
 
-        json_path = TRANSCRIPTS_DIR / f"{base_name}.json"
+        json_path = folder / meeting_files.JSON
         json_path.write_text(
             json.dumps(json_data, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
 
-        logger.info(f"Transcript exported: {base_name} ({len(segments)} segments)")
+        logger.info(f"Transcript exported ({len(segments)} segments)")
 
         return {
             "txt_path": str(txt_path),
@@ -211,6 +228,7 @@ def _export_transcript(meeting_id: str) -> Optional[dict]:
             "json_name": json_path.name,
             "summary": summary,
             "segment_count": len(segments),
+            "folder": str(folder),
         }
 
     except Exception as e:
@@ -218,6 +236,19 @@ def _export_transcript(meeting_id: str) -> Optional[dict]:
         return None
     finally:
         session.close()
+
+
+def _write_attendance_csv(path: Path, records: list) -> None:
+    """人員進出紀錄（Excel 可直接開：UTF-8 加 BOM）。與 txt 相同，不含 IP、瀏覽器、系統"""
+    import csv
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["名稱", "角色", "裝置", "進入", "離開", "停留（秒）"])
+        for r in records:
+            w.writerow([r["name"], r["role"], r["device"],
+                        to_local(r["joined_at"]).strftime("%Y-%m-%d %H:%M:%S"),
+                        to_local(r["left_at"]).strftime("%Y-%m-%d %H:%M:%S") if r["left_at"] else "",
+                        r["duration_sec"] if r["duration_sec"] is not None else ""])
 
 
 def _fmt_duration(sec) -> str:

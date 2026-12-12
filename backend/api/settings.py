@@ -57,6 +57,9 @@ class SettingsResponse(BaseModel):
     # 會後自動分辨說話者
     auto_diarization: bool
     room_diarization: bool
+    # 會議輸出資料夾（空白＝預設）；meeting_output_dir_effective 是實際使用的位置
+    meeting_output_dir: str
+    meeting_output_dir_effective: str
     # 即時字幕（關閉：會後才轉逐字稿）
     live_transcription: bool
 
@@ -107,6 +110,7 @@ class SettingsUpdate(BaseModel):
 
     auto_diarization: Optional[bool] = None
     room_diarization: Optional[bool] = None
+    meeting_output_dir: Optional[str] = Field(default=None, max_length=400)
     live_transcription: Optional[bool] = None
 
     # 本機錄音
@@ -178,6 +182,26 @@ def _write_env(env: dict):
         raise
 
 
+def _output_root() -> Path:
+    from backend.services.meeting_files import output_root
+    return output_root()
+
+
+def _check_output_dir(value: str) -> str:
+    """會議輸出資料夾：空白＝預設；否則必須是完整路徑（例如 D 槽的資料夾）且建立得了"""
+    value = value.strip().strip('"')
+    if not value:
+        return ""
+    path = Path(value)
+    if not path.is_absolute():
+        raise HTTPException(status_code=422, detail="會議輸出資料夾要填完整路徑，例如 D:\\會議紀錄")
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise HTTPException(status_code=422, detail="無法建立這個資料夾，請確認路徑與權限")
+    return str(path)
+
+
 def _mask_key(key: str) -> str:
     """遮蔽 API key，只顯示前 4 + 後 4 碼；少於 12 字整個遮蔽（原本直接回傳原文）"""
     if not key:
@@ -222,6 +246,8 @@ async def get_settings():
         correction_model=s.correction_model,
         auto_diarization=s.auto_diarization,
         room_diarization=s.room_diarization,
+        meeting_output_dir=s.meeting_output_dir,
+        meeting_output_dir_effective=str(_output_root()),
         live_transcription=s.live_transcription,
 
         mic_device_index=s.mic_device_index,
@@ -251,6 +277,8 @@ def get_asr_presets():
 @router.put("")
 async def update_settings(update: SettingsUpdate):
     """更新設定（寫入 .env）"""
+    if update.meeting_output_dir is not None:
+        update.meeting_output_dir = _check_output_dir(update.meeting_output_dir)
     env = _read_env()
     changes = []
 
@@ -275,6 +303,7 @@ async def update_settings(update: SettingsUpdate):
         "correction_model": "CORRECTION_MODEL",
         "auto_diarization": "AUTO_DIARIZATION",
         "room_diarization": "ROOM_DIARIZATION",
+        "meeting_output_dir": "MEETING_OUTPUT_DIR",
         "live_transcription": "LIVE_TRANSCRIPTION",
 
         "mic_device_index": "MIC_DEVICE_INDEX",

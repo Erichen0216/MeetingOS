@@ -754,6 +754,19 @@
   .viewer-login-box button { padding: 10px; font-size: 14px; }
   .viewer-login-error { min-height: 16px; font-size: 12px; color: var(--danger); }
   .viewer-tabs { display: none; }
+  /* ── 錄影與回放同步（services/media.py）── */
+  .rec-btn.video-rec { background: var(--bg-600); color: var(--text-primary); border: 1px solid var(--border); }
+  .rec-btn.video-rec.on { color: var(--danger); border-color: var(--danger); animation: video-blink 1.6s infinite; }
+  @keyframes video-blink { 50% { opacity: 0.55; } }
+  .media-panel { display: none; margin-bottom: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-600); }
+  .media-panel.show { display: block; }
+  .media-panel video { width: 100%; max-height: 320px; background: #000; border-radius: 8px; display: block; }
+  .media-panel audio { width: 100%; display: block; }
+  .media-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; font-size: 11px; color: var(--text-muted); }
+  .media-tools button, .media-tools a { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text-secondary); font-size: 11px; cursor: pointer; text-decoration: none; font-family: inherit; }
+  .media-tools button.active { color: var(--accent); border-color: var(--accent); }
+  .seg.seg-playing { background: var(--accent-glow); border-radius: 6px; }
+  .media-sync .seg-time { cursor: pointer; text-decoration: underline dotted; }
   /* ── 參與者名單（區網共用 / 外出連線；services/presence.py）── */
   .participants-btn { display: none; align-items: center; gap: 4px; margin-left: 8px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text-primary); font-size: 11px; cursor: pointer; font-family: inherit; white-space: nowrap; }
   .participants-btn.show { display: inline-flex; }
@@ -818,6 +831,7 @@
         <button class="rec-btn start-rec host-only" id="recBtn" onclick="startLocalRec()">⏺ 開始錄製</button>
         <button class="rec-btn pause-rec host-only" id="pauseBtn" onclick="togglePause()" style="display:none">⏸ 暫停</button>
         <button class="rec-btn stop-rec host-only" id="stopBtn" onclick="stopRecord()" style="display:none">⏹ 停止</button>
+        <button class="rec-btn video-rec host-only" id="videoBtn" onclick="toggleVideo()" style="display:none" title="錄下整個螢幕或某個視窗（會跳出選擇視窗）">🎥 錄影</button>
         <button class="subtitle-btn" id="subtitleBtn" onclick="toggleSubtitle()" title="即時字幕">💬 字幕</button>
         <button class="subtitle-btn host-only" id="filesBtn" onclick="toggleFileBrowser()" title="檔案管理">📁 檔案</button>
         <button class="subtitle-btn" id="historyBtn" onclick="toggleMeetingHistory()" title="歷史會議回放">📂 歷史</button>
@@ -835,6 +849,7 @@
           <span class="panel-collapse">▾</span>
         </div>
         <div class="panel-body">
+          <div class="media-panel host-only" id="mediaPanel"></div>
           <div class="transcript-area" id="transcriptArea">
             <div class="transcript-placeholder" style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">按「開始錄製」後，逐字稿會即時顯示在這裡<br/>也可以從「📂 歷史」開啟過去的會議</div>
           </div>
@@ -906,7 +921,8 @@
   <div class="file-browser-box">
     <div class="fb-header">
       <span class="fb-title">📁 檔案管理</span>
-      <button class="fb-action-btn" style="margin-left:auto;margin-right:8px;width:auto;padding:0 10px" title="上傳音檔或影片，並轉成逐字稿" onclick="document.getElementById('ftFileInput').click()">⬆ 上傳並轉逐字稿</button>
+      <button class="fb-action-btn" style="margin-left:auto;margin-right:8px;width:auto;padding:0 10px" title="每場會議的逐字稿、錄音、錄影都在這裡" onclick="openOutputRoot()">📂 會議資料夾</button>
+      <button class="fb-action-btn" style="margin-right:8px;width:auto;padding:0 10px" title="上傳音檔或影片，並轉成逐字稿" onclick="document.getElementById('ftFileInput').click()">⬆ 上傳並轉逐字稿</button>
       <input type="file" id="ftFileInput" accept="audio/*,video/*,.m4a,.aac,.opus,.mkv,.flac" style="display:none" onchange="uploadForTranscription(this)">
       <button class="preview-close" onclick="toggleFileBrowser()">✕</button>
     </div>
@@ -1229,6 +1245,9 @@ function handleWSMessage(data) {
     case 'diarization':
       onDiarization(data);
       break;
+    case 'media':
+      if (!IS_VIEWER) onMediaReady(data);
+      break;
     case 'participants':
       setParticipantCount(data.count);
       if (document.getElementById('participantsOverlay')) showParticipants();
@@ -1428,6 +1447,7 @@ function onMeetingStart(data, restored) {
     document.getElementById('recBtn').style.display = 'none';
     document.getElementById('pauseBtn').style.display = 'flex';
     document.getElementById('stopBtn').style.display = 'flex';
+    document.getElementById('videoBtn').style.display = 'flex';
     document.getElementById('recStatusText').textContent = '錄製中';
 
     startTimer();
@@ -1502,6 +1522,8 @@ function toggleRecord() {
   document.getElementById('recBtn').style.display = 'none';
   document.getElementById('pauseBtn').style.display = 'flex';
   document.getElementById('stopBtn').style.display = 'flex';
+  document.getElementById('videoBtn').style.display = 'flex';
+  hideMeetingMedia();
   document.getElementById('recStatusText').textContent = '錄製中';
   startTimer();
   toast('⏺ 錄製已開始', 'success');
@@ -1600,6 +1622,7 @@ function startTimer() {
 
 function applyPausedUI(isPaused) {
   paused = isPaused;
+  pauseVideo(isPaused);
   const btn = document.getElementById('pauseBtn');
   const dot = document.getElementById('recDot');
   btn.textContent = isPaused ? '▶ 繼續' : '⏸ 暫停';
@@ -1640,6 +1663,8 @@ function endRecordingUI() {
   document.getElementById('recBtn').style.display = 'flex';
   document.getElementById('pauseBtn').style.display = 'none';
   document.getElementById('stopBtn').style.display = 'none';
+  document.getElementById('videoBtn').style.display = 'none';
+  if (videoRec) stopVideo(false);       // 其他畫面停止了錄音：這個畫面的錄影也結束
   document.getElementById('recStatusText').textContent = '尚未錄製';
   document.querySelectorAll('#transcriptArea .live-off-note, #subtitleScroll .live-off-note').forEach(el => el.remove());
 }
@@ -1654,8 +1679,11 @@ function stopRecord() {
 
   // 停止本機錄音：後端會先把最後一段語音轉錄完才回應，
   // 必須等它完成再匯出，否則匯出內容會少掉最後的段落
+  const pendingVideo = videoRec;
   (async () => {
     let stoppedId = null;
+    // 先停止錄影並等最後一段上傳完，後端合併錄音時錄影才完整
+    if (pendingVideo) { videoRec = pendingVideo; await stopVideo(false); }
     try {
       const r = await fetch('/api/local-recording/stop', { method: 'POST' });
       const d = await r.json().catch(() => ({}));
@@ -1983,6 +2011,7 @@ async function loadMeetingHistory(meetingId) {
       div.className = 'seg';
       div.dataset.id = seg.id;
       div.dataset.meeting = meetingId;
+      div.dataset.ts = seg.timestamp;
       div.innerHTML = '<span class="seg-time">' + esc(time) + '</span>' +
         '<span class="seg-speaker">' + esc(seg.speaker_name) + '</span>' +
         '<span class="seg-text">' + esc(seg.text) + '</span>' + SEG_ACTIONS_HTML;
@@ -1992,6 +2021,7 @@ async function loadMeetingHistory(meetingId) {
     // 設定 AI 助手 context 為此會議
     currentMeetingId = meetingId;
     if (IS_VIEWER) loadViewerExport(meetingId, false);      // 主持人匯出過就顯示摘要
+    else loadMeetingMedia(meetingId);                       // 錄影／錄音（與逐字稿同步）、會議資料夾的檔案
     const sel = document.getElementById('meetingContextSelect');
     if (sel) {
       // 確認選項存在
@@ -2096,8 +2126,10 @@ async function renameMeeting(id) {
 async function deleteMeeting(id) {
   const item = document.querySelector('#historyList [data-id="' + CSS.escape(id) + '"] .hist-title');
   const name = item ? item.textContent : '這場會議';
-  if (!confirm('確定要刪除「' + name + '」嗎？\n逐字稿會一併刪除且無法復原（已匯出的檔案保留在「📁 檔案」中）。')) return;
-  const r = await fetch('/api/meetings/' + encodeURIComponent(id), { method: 'DELETE' }).catch(() => null);
+  if (!confirm('確定要刪除「' + name + '」嗎？\n逐字稿會一併刪除且無法復原。')) return;
+  // 會議資料夾（逐字稿檔、錄音、錄影）：另外問；你自己放進資料夾的檔案一律保留
+  const withFiles = confirm('也要刪除這場的會議資料夾裡的檔案嗎？\n（逐字稿檔、錄音、錄影、人員進出紀錄）\n\n按「取消」＝保留資料夾裡的檔案');
+  const r = await fetch('/api/meetings/' + encodeURIComponent(id) + (withFiles ? '?delete_files=true' : ''), { method: 'DELETE' }).catch(() => null);
   if (!r || !r.ok) {
     const d = r ? await r.json().catch(() => ({})) : {};
     toast('❌ 刪除失敗' + (typeof d.detail === 'string' ? '：' + d.detail : ''), 'error');
@@ -2644,6 +2676,233 @@ function showSetupWizard(s) {
   };
 }
 
+// ── 錄影（錄音中；services/media.py、.claude/SPEC-2026-12-13-recording-and-folders.md）─────────
+// 瀏覽器擷取整個螢幕或某個視窗（系統的選擇視窗），每 5 秒上傳一段到後端；停止錄音後後端合併錄音並存到會議資料夾
+let videoRec = null;          // { recorder, stream, index, meetingId, queue, failed }
+const VIDEO_CHUNK_MS = 5000;
+
+function pickVideoMime() {
+  const list = ['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1', 'video/mp4',
+                'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  const mime = list.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+  return mime ? { mime, ext: mime.startsWith('video/mp4') ? 'mp4' : 'webm' } : null;
+}
+
+function updateVideoUI() {
+  const btn = document.getElementById('videoBtn');
+  if (!btn) return;
+  btn.classList.toggle('on', !!videoRec);
+  btn.textContent = videoRec ? '⏹ 停止錄影' : '🎥 錄影';
+  btn.title = videoRec ? '停止錄影（錄音繼續）' : '錄下整個螢幕或某個視窗（會跳出選擇視窗）';
+}
+
+async function toggleVideo() {
+  if (videoRec) { await stopVideo(true); return; }
+  if (!recording) { toast('⚠️ 請先開始錄音，再開始錄影', 'error'); return; }
+  const kind = pickVideoMime();
+  if (!kind || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    toast('❌ 這個畫面不支援錄影（需要較新的 Edge／Chrome 或 MeetingOS 視窗）', 'error');
+    return;
+  }
+  let stream;
+  try {
+    // 系統的選擇視窗：可以選整個螢幕或某個已開啟的視窗
+    stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: false });
+  } catch (e) {
+    toast(e && e.name === 'NotAllowedError' ? 'ℹ️ 已取消錄影' : '❌ 無法開始錄影：' + (e && e.message || e), e && e.name === 'NotAllowedError' ? '' : 'error');
+    return;
+  }
+  if (!recording) { stream.getTracks().forEach(t => t.stop()); return; }
+  const r = await fetch('/api/local-recording/video/start', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ext: kind.ext }),
+  }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) {
+    stream.getTracks().forEach(t => t.stop());
+    toast('❌ ' + (typeof d.detail === 'string' ? d.detail : '無法開始錄影'), 'error');
+    return;
+  }
+  let recorder;
+  try {
+    recorder = new MediaRecorder(stream, { mimeType: kind.mime, videoBitsPerSecond: 1500000 });
+  } catch (e) {
+    stream.getTracks().forEach(t => t.stop());
+    fetch('/api/meetings/' + encodeURIComponent(d.meeting_id) + '/video/' + d.index + '/end', { method: 'POST' });
+    toast('❌ 無法開始錄影：' + e.message, 'error');
+    return;
+  }
+  const vr = { recorder, stream, index: d.index, meetingId: d.meeting_id, queue: Promise.resolve(), failed: false };
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size) vr.queue = vr.queue.then(() => uploadVideoChunk(vr, e.data));
+  };
+  // 使用者按了系統的「停止共用」或關掉被錄的視窗：結束這段錄影（錄音繼續）
+  stream.getVideoTracks()[0].addEventListener('ended', () => { if (videoRec === vr) stopVideo(true); });
+  recorder.start(VIDEO_CHUNK_MS);
+  if (paused) recorder.pause();
+  videoRec = vr;
+  updateVideoUI();
+  toast('🎥 開始錄影（第 ' + d.index + ' 段）；停止錄音時會一起停止', 'success');
+}
+
+async function uploadVideoChunk(vr, blob) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const r = await fetch('/api/meetings/' + encodeURIComponent(vr.meetingId) + '/video/' + vr.index + '/chunk', {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: blob,
+    }).catch(() => null);
+    if (r && r.ok) return;
+    if (r && r.status === 409) break;              // 這段錄影已結束（例如其他畫面停止了錄音）
+    await new Promise(res => setTimeout(res, 1000));
+  }
+  if (!vr.failed) { vr.failed = true; toast('⚠️ 錄影上傳失敗，部分畫面可能沒有存到', 'error'); }
+}
+
+// 停止這段錄影：等最後一段上傳完才回來（停止錄音前呼叫，錄影才完整）
+async function stopVideo(announce) {
+  const vr = videoRec;
+  if (!vr) return;
+  videoRec = null;
+  updateVideoUI();
+  if (vr.recorder.state !== 'inactive') {
+    await new Promise(res => { vr.recorder.addEventListener('stop', res, { once: true }); vr.recorder.stop(); });
+  }
+  vr.stream.getTracks().forEach(t => t.stop());
+  await vr.queue;
+  await fetch('/api/meetings/' + encodeURIComponent(vr.meetingId) + '/video/' + vr.index + '/end', { method: 'POST' }).catch(() => null);
+  if (announce) toast('⏹ 錄影已停止（錄音繼續）');
+}
+
+function pauseVideo(isPaused) {
+  if (!videoRec) return;
+  const rec = videoRec.recorder;
+  if (isPaused && rec.state === 'recording') rec.pause();
+  if (!isPaused && rec.state === 'paused') rec.resume();
+}
+
+// ── 回放：錄影／錄音與逐字稿同步 ─────────
+// 錄影的時間＝段落的會議時間 − 這段錄影開始時的會議時間（offset）；錄音的時間＝會議時間 − audio_offset
+let mediaState = null;        // { meetingId, info, el, current }
+
+async function loadMeetingMedia(meetingId) {
+  const panel = document.getElementById('mediaPanel');
+  if (!panel || IS_VIEWER) return;
+  const r = await fetch('/api/meetings/' + encodeURIComponent(meetingId) + '/media').catch(() => null);
+  const info = r && r.ok ? await r.json() : null;
+  if (currentMeetingId !== meetingId) return;
+  if (!info || (!info.videos.length && !info.audio && !info.files.length && !info.processing)) {
+    hideMeetingMedia();
+    return;
+  }
+  mediaState = { meetingId, info, el: null, current: null };
+  const base = '/api/meetings/' + encodeURIComponent(meetingId) + '/files/';
+  let html = '';
+  if (info.videos.length) {
+    html += '<video id="mediaPlayer" controls preload="metadata"></video>';
+  } else if (info.audio) {
+    html += '<audio id="mediaPlayer" controls preload="metadata"></audio>';
+  }
+  html += '<div class="media-tools">';
+  if (info.videos.length > 1) {
+    html += info.videos.map((v, i) => '<button data-i="' + i + '" onclick="selectVideo(' + i + ')">🎥 ' + esc(v.file) + '</button>').join('');
+  }
+  if (info.processing) html += '<span>⏳ 錄音／錄影處理中，完成後會自動出現</span>';
+  else if (info.videos.length || info.audio) html += '<span>點逐字稿的時間可以跳到那個時間點</span>';
+  html += '<span style="flex:1"></span>';
+  html += info.files.map(f => '<a href="' + base + encodeURIComponent(f.name) + '?download=true" title="下載">⬇ ' + esc(f.name) + '</a>').join('');
+  html += '<button onclick="openMeetingFolder(mediaState && mediaState.meetingId)">📂 開啟資料夾</button></div>';
+  panel.innerHTML = html;
+  panel.classList.add('show');
+  const el = document.getElementById('mediaPlayer');
+  mediaState.el = el;
+  document.getElementById('transcriptArea').classList.toggle('media-sync', !!el);
+  if (el) {
+    el.addEventListener('timeupdate', highlightPlayingSegment);
+    if (info.videos.length) selectVideo(0); else { el.src = base + encodeURIComponent(info.audio); mediaState.current = { offset: info.audio_offset || 0 }; }
+  }
+}
+
+function hideMeetingMedia() {
+  const panel = document.getElementById('mediaPanel');
+  if (panel) { panel.classList.remove('show'); panel.innerHTML = ''; }
+  document.getElementById('transcriptArea').classList.remove('media-sync');
+  mediaState = null;
+}
+
+function selectVideo(i, seekTo) {
+  if (!mediaState || !mediaState.el) return;
+  const v = mediaState.info.videos[i];
+  const base = '/api/meetings/' + encodeURIComponent(mediaState.meetingId) + '/files/';
+  mediaState.current = { offset: v.offset || 0, index: i };
+  mediaState.el.src = base + encodeURIComponent(v.file);
+  document.querySelectorAll('#mediaPanel .media-tools button[data-i]').forEach(b => b.classList.toggle('active', b.dataset.i === String(i)));
+  if (seekTo !== undefined) {
+    mediaState.el.addEventListener('loadedmetadata', () => { mediaState.el.currentTime = seekTo; mediaState.el.play().catch(() => {}); }, { once: true });
+  }
+}
+
+// 點段落的時間：跳到錄影（或錄音）的那個時間點
+function seekMediaTo(meetingSec) {
+  if (!mediaState || !mediaState.el) return false;
+  const vids = mediaState.info.videos;
+  if (vids.length) {
+    // 找涵蓋這個時間的那段錄影；都不涵蓋就找最接近的
+    let best = 0, bestGap = Infinity;
+    vids.forEach((v, i) => {
+      const start = v.offset || 0, end = start + (v.duration || 0);
+      const gap = meetingSec < start ? start - meetingSec : (meetingSec > end ? meetingSec - end : 0);
+      if (gap < bestGap) { best = i; bestGap = gap; }
+    });
+    const v = vids[best];
+    const t = Math.max(0, meetingSec - (v.offset || 0));
+    if (bestGap > 0) toast('ℹ️ 這段時間沒有錄影，跳到最接近的錄影');
+    if (!mediaState.current || mediaState.current.index !== best) { selectVideo(best, t); return true; }
+    mediaState.el.currentTime = t;
+  } else {
+    mediaState.el.currentTime = Math.max(0, meetingSec - (mediaState.current.offset || 0));
+  }
+  mediaState.el.play().catch(() => {});
+  return true;
+}
+
+// 播放時標示目前播到的段落
+function highlightPlayingSegment() {
+  if (!mediaState || !mediaState.el || !mediaState.current) return;
+  const t = mediaState.el.currentTime + (mediaState.current.offset || 0);
+  let hit = null;
+  document.querySelectorAll('#transcriptArea .seg[data-ts]').forEach(s => { if (Number(s.dataset.ts) <= t + 0.2) hit = s; });
+  document.querySelectorAll('#transcriptArea .seg-playing').forEach(s => { if (s !== hit) s.classList.remove('seg-playing'); });
+  if (hit && !hit.classList.contains('seg-playing')) {
+    hit.classList.add('seg-playing');
+    if (!mediaState.el.paused) hit.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+// 回放時點段落的時間 → 錄影／錄音跳到那個時間點（委派在逐字稿區，段落重新載入也有效）
+document.getElementById('transcriptArea').addEventListener('click', (e) => {
+  const time = e.target.closest('.seg-time');
+  const seg = time && time.closest('.seg[data-ts]');
+  if (seg && mediaState && mediaState.el) seekMediaTo(Number(seg.dataset.ts));
+});
+
+async function openMeetingFolder(meetingId) {
+  if (!meetingId) return;
+  const r = await fetch('/api/meetings/' + encodeURIComponent(meetingId) + '/open-folder', { method: 'POST' }).catch(() => null);
+  if (!r || !r.ok) toast('❌ 無法開啟資料夾', 'error');
+}
+
+async function openOutputRoot() {
+  const r = await fetch('/api/meeting-folders/open', { method: 'POST' }).catch(() => null);
+  if (!r || !r.ok) toast('❌ 無法開啟資料夾', 'error');
+}
+
+function onMediaReady(data) {
+  const parts = [];
+  if (data.audio) parts.push('錄音');
+  if (data.videos && data.videos.some(v => v.state === 'done')) parts.push('錄影');
+  if (data.videos && data.videos.some(v => v.state === 'raw')) toast('⚠️ 有一段錄影無法合併錄音，已保留原始錄影', 'error');
+  if (parts.length) toast('🎞 ' + parts.join('、') + '已存到會議資料夾', 'success');
+  if (mediaState && mediaState.meetingId === data.meeting_id) loadMeetingMedia(data.meeting_id);
+}
+
 // ── File Browser ────────────────────────────────
 
 let fileBrowserOpen = false;
@@ -3154,6 +3413,12 @@ async function deleteFile(type, name) {
       </select>
       <label for="sMySpeakerName" style="font-size:11px;color:var(--text-muted);display:block;margin:10px 0 4px">你的名稱（逐字稿中麥克風的發言者）</label>
       <input type="text" id="sMySpeakerName" maxlength="30" placeholder="我" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px;box-sizing:border-box">
+      <label for="sMeetingOutputDir" style="font-size:11px;color:var(--text-muted);display:block;margin:10px 0 4px">📂 會議輸出資料夾（每場會議一個子資料夾：逐字稿、錄音、錄影、人員進出紀錄）</label>
+      <div style="display:flex;gap:6px">
+        <input type="text" id="sMeetingOutputDir" maxlength="400" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:12px;box-sizing:border-box">
+        <button type="button" onclick="openOutputRoot()" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);cursor:pointer;font-size:12px;font-family:inherit">📂 開啟</button>
+      </div>
+      <div style="font-size:10px;color:var(--text-muted);margin-top:4px">留空＝預設位置。填完整路徑（例如 D 槽的資料夾）；只影響之後的會議。放在 OneDrive 等雲端同步資料夾時，錄音與錄影會一起上傳到雲端（一小時錄影約 0.7 GB）</div>
     </div>
   </div>
 
@@ -3411,6 +3676,9 @@ async function loadModalSettings() {
     document.getElementById('sWhisperLang').value = d.whisper_language || 'zh';
     document.getElementById('sInitialPrompt').value = d.whisper_initial_prompt || '';
     document.getElementById('sMySpeakerName').value = d.my_speaker_name || '';
+    const outDir = document.getElementById('sMeetingOutputDir');
+    outDir.value = d.meeting_output_dir || '';
+    outDir.placeholder = d.meeting_output_dir_effective || '';
     document.getElementById('sSilenceSec').value = d.silence_threshold_sec || 3.0;
     document.getElementById('sMaxChunkSec').value = d.max_chunk_duration_sec || 20.0;
     document.getElementById('sEnableCorrection').checked = d.enable_correction !== false;
@@ -3507,6 +3775,7 @@ async function saveModalSettings() {
     whisper_language: document.getElementById('sWhisperLang').value,
     whisper_initial_prompt: document.getElementById('sInitialPrompt').value.trim(),
     my_speaker_name: document.getElementById('sMySpeakerName').value.trim() || '我',
+    meeting_output_dir: document.getElementById('sMeetingOutputDir').value.trim(),
     silence_threshold_sec: parseFloat(document.getElementById('sSilenceSec').value),
     max_chunk_duration_sec: parseFloat(document.getElementById('sMaxChunkSec').value),
     enable_correction: document.getElementById('sEnableCorrection').checked,

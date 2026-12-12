@@ -32,6 +32,8 @@ class Meeting(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     # 區網共用：檢視者看得到這場（services/sharing.py）。舊資料升級時一律為不分享
     shared = Column(Boolean, nullable=False, default=False, server_default="0")
+    # 會議資料夾的完整路徑（services/meeting_files.py）：逐字稿、錄音、錄影放在這裡；第一次需要時才建立
+    folder = Column(String(500), nullable=True)
 
     segments = relationship("TranscriptSegment", back_populates="meeting", cascade="all, delete-orphan")
     # 人員進出紀錄（services/presence.py）：刪除會議時一併刪除

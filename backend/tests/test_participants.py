@@ -9,6 +9,7 @@
 """
 
 import asyncio
+from pathlib import Path
 import json
 import uuid
 from datetime import datetime, timedelta
@@ -258,10 +259,10 @@ def test_export_includes_attendance_without_ip_or_browser(env):
         presence.meeting_stopped(mid)
     asyncio.run(run())
     out = export.export_transcript(mid)
-    txt = (env / "transcripts" / out["txt_name"]).read_text(encoding="utf-8")
+    txt = Path(out["txt_path"]).read_text(encoding="utf-8")
     assert "👥 人員進出紀錄（2 人、2 筆）" in txt
     assert "小明｜檢視者｜手機｜" in txt and "主持人｜主持人｜電腦｜" in txt
-    data = json.loads((env / "transcripts" / out["json_name"]).read_text(encoding="utf-8"))
+    data = json.loads(Path(out["json_path"]).read_text(encoding="utf-8"))
     assert [(a["name"], a["role"], a["device"]) for a in data["attendance"]] == [
         ("主持人", "主持人", "電腦"), ("小明", "檢視者", "手機")]
     assert data["attendance"][1]["duration_sec"] is not None
@@ -275,7 +276,7 @@ def test_export_without_viewers_has_no_attendance_section(env):
     presence.meeting_started(mid)
     presence.meeting_stopped(mid)
     out = export.export_transcript(mid)
-    txt = (env / "transcripts" / out["txt_name"]).read_text(encoding="utf-8")
+    txt = Path(out["txt_path"]).read_text(encoding="utf-8")
     assert "人員進出紀錄" not in txt
 
 

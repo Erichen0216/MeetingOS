@@ -4,6 +4,7 @@ MeetingOS — FastAPI 入口
 錄音狀態與轉錄回調在 backend/services/recording.py。
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -35,6 +36,7 @@ from backend.api import system as system_api
 from backend.api import recording as recording_api
 from backend.api import file_transcription as file_transcription_api
 from backend.api import auth as auth_api
+from backend.api import media as media_api
 from backend.services import sharing as sharing_service
 from backend.services import tunnel as tunnel_service
 from backend.services import file_transcription as file_transcription_service
@@ -68,6 +70,9 @@ async def lifespan(app: FastAPI):
     # 上次當機 / 被強制結束時沒有收尾的會議（永遠停在「錄音中」）
     recording_service.recover_unfinished_meetings()
     recording_service.index_recovered_meetings(recording_service.recovered_meeting_ids)
+    # 上次沒處理完的錄音檔、錄影（會議資料夾裡的暫存）：補做完（services/media.py）
+    from backend.services import media as media_service
+    await asyncio.get_running_loop().run_in_executor(None, media_service.recover)
 
     # 初始化 Audio Pipeline
     recording_service.init_pipeline()
@@ -125,6 +130,7 @@ app.include_router(system_api.router)
 app.include_router(recording_api.router)
 app.include_router(file_transcription_api.router)
 app.include_router(auth_api.router)
+app.include_router(media_api.router)
 
 
 # ── 前端 UI ─────────────────────────

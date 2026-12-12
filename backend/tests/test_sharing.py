@@ -296,7 +296,11 @@ def test_viewer_downloads_only_exports_of_shared_meetings(enabled):
     assert info["exported"] and info["txt_name"] == ea["txt_name"] and info["json_name"] == ea["json_name"]
     assert "第一句" in v.get(f"/api/meetings/{a}/download/{ea['txt_name']}").text
     assert v.get(f"/api/meetings/{a}/download/{ea['json_name']}").status_code == 200
-    assert v.get(f"/api/meetings/{a}/download/{eb['txt_name']}").status_code == 404   # 別場的檔名
+    # 每場會議的檔案放在自己的資料夾（services/meeting_files.py）：同名檔案拿到的是這場自己的
+    assert v.get(f"/api/meetings/{a}/download/{eb['txt_name']}").text == v.get(
+        f"/api/meetings/{a}/download/{ea['txt_name']}").text
+    assert v.get(f"/api/meetings/{a}/download/錄音.m4a").status_code == 404     # 只限逐字稿 txt / json
+    assert "dir" not in info and "folder" not in info                          # 不透露伺服器上的路徑
     assert v.get(f"/api/meetings/{b}/download/{eb['txt_name']}").status_code == 404
     assert v.get(f"/api/meetings/{a}/download/..%5C..%5C.env").status_code == 404
 

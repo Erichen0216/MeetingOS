@@ -22,6 +22,7 @@ from backend.core.local_audio import LocalAudioCapture
 from backend.api import transcript as transcript_api
 from backend.services import diarization as diarization_service
 from backend.services import post_transcription
+from backend.services import media
 from backend.services import presence
 from backend.services import sharing
 
@@ -233,6 +234,11 @@ def on_local_audio_chunk(track: str, audio, speaker_name: str, start_ago: float 
     audio_pipeline.push_chunk(audio, speaker_id, speaker_name, start_ago, continues=forced)
 
 
+def on_local_audio_keep(track: str, audio) -> None:
+    """（收音執行緒）存會議的錄音檔（services/media.py）"""
+    media.on_audio(current_meeting_id, track, audio)
+
+
 def on_local_audio_partial(track: str, audio, speaker_name: str, start_ago: float = 0.0):
     """還沒說完的這一句 → 產生暫定文字（邊說邊出字）"""
     audio_pipeline.push_partial(audio, f"local_{track}", speaker_name, start_ago)
@@ -381,6 +387,7 @@ async def _start_local_recording(body: dict = None) -> dict:
         session.commit()
         current_meeting_id = meeting.id
         diarization_service.begin(current_meeting_id)
+        media.begin(current_meeting_id)          # 會議資料夾與錄音檔（services/meeting_files.py、media.py）
     except Exception as e:
         session.rollback()
         logger.error(f"Failed to create meeting: {e}")
@@ -403,6 +410,7 @@ async def _start_local_recording(body: dict = None) -> dict:
         }), loop)
 
     local_audio = LocalAudioCapture(on_chunk=on_local_audio_chunk, on_partial=on_local_audio_partial,
+                                    on_audio=on_local_audio_keep,
                                     on_device_error=on_device_error)
 
     # 處理前端傳來的參數（如果是 -1 或 None 就使用設定檔的預設值）
@@ -414,6 +422,8 @@ async def _start_local_recording(body: dict = None) -> dict:
     if lb_idx is None or lb_idx == -1:
         lb_idx = fresh_settings.loopback_device_index
 
+    # 錄音檔的第 0 秒＝現在的會議時間（會議時鐘比收音早一點開始）：同步播放與合併錄影用
+    media.set_audio_offset(current_meeting_id, audio_pipeline.elapsed())
     try:
         opened = local_audio.start(
             mic_index=mic_idx if mic_idx != -1 else None,
@@ -435,6 +445,7 @@ async def _start_local_recording(body: dict = None) -> dict:
         local_audio = None
         await audio_pipeline.stop(drain=False)  # 開始失敗：沒有要處理的片段
         diarization_service.discard(current_meeting_id)
+        media.discard(current_meeting_id)
         post_transcription.discard(current_meeting_id)
         session = get_session()
         try:
@@ -452,7 +463,6 @@ async def _start_local_recording(body: dict = None) -> dict:
 
     # 人員進出紀錄：主持人與目前在線上的檢視者從現在算起（services/presence.py）
     presence.meeting_started(current_meeting_id)
-
     # 推送 meeting_start 事件
     await transcript_api.broadcast_meeting_event("meeting_start", {
         "meeting_id": current_meeting_id,
@@ -617,9 +627,13 @@ async def _stop_local_recording() -> dict:
 
     if empty:
         diarization_service.discard(meeting_id)
+        media.discard(meeting_id)
         post_transcription.discard(meeting_id)
         logger.info(f"Local recording stopped with no segments; empty meeting {meeting_id} removed.")
         return {"ok": True, "meeting_id": None, "empty": True}
+    if meeting_id:
+        # 錄音檔、合併錄影：在背景處理（一小時的錄音約數十秒），完成時通知畫面
+        media.schedule_finalize(meeting_id)
     if meeting_id and pending:
         # 轉完後才分辨說話者（post_transcription 會呼叫 diarization_service.finish）
         post_transcription.schedule(meeting_id, echo_seed)
