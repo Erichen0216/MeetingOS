@@ -159,14 +159,33 @@ def _concrete(path: str) -> str:
     return re.sub(r"\{[^}]+\}", "x", path)
 
 
+def _flat(routes):
+    """展開路由。新版 FastAPI（0.16x）把 include_router 加入的路由包成 _IncludedRouter，不直接列在 app.routes；
+    main.py 加入時沒有額外前綴（APIRouter 的 prefix 已在各路由的 path 裡），展開原本的 router 即可"""
+    for r in routes:
+        inner = getattr(r, "original_router", None)
+        if inner is not None:
+            yield from _flat(inner.routes)
+        else:
+            yield r
+
+
 def _routes():
     from starlette.routing import Route, WebSocketRoute
-    for r in app.routes:
+    for r in _flat(app.routes):
         if isinstance(r, WebSocketRoute):
             yield "WS", r.path
         elif isinstance(r, Route):
             for m in sorted(r.methods or []):
                 yield m, r.path
+
+
+def test_route_listing_sees_all_api_routes():
+    """列舉不能漏掉 API 路由（新版 FastAPI 曾讓列舉只剩文件頁面，白名單檢查等於沒做）"""
+    listed = set(_routes())
+    assert {("POST", "/api/local-recording/stop"), ("POST", "/api/auth/login"),
+            ("WS", "/ws/transcript"), ("GET", "/api/meetings/{meeting_id}")} <= listed
+    assert len(listed) > 40
 
 
 def test_every_route_outside_whitelist_is_forbidden_for_viewers(enabled):
