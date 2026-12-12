@@ -36,6 +36,7 @@ from backend.api import recording as recording_api
 from backend.api import file_transcription as file_transcription_api
 from backend.api import auth as auth_api
 from backend.services import sharing as sharing_service
+from backend.services import tunnel as tunnel_service
 from backend.services import file_transcription as file_transcription_service
 
 # ── Logging ──────────────────────────
@@ -76,6 +77,8 @@ async def lifespan(app: FastAPI):
     # 上次分析完成前被關閉：接著分辨說話者（還在等轉逐字稿的會議，轉完才分析）
     diarization_service.resume_leftovers()
 
+    # 上次當機留下的 cloudflared（外出連線）：結束它，舊的臨時網址才不會在之後重新連通
+    tunnel_service.kill_leftover()
     # 區網共用：主持人開啟過就接著開放共用入口（只有檢視者權限，見 services/sharing.py）
     await sharing_service.apply_listener(app)
 
@@ -83,6 +86,7 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Shutting down...")
+    await tunnel_service.stop()          # 外出連線不會在下次啟動時自動開啟
     await sharing_service.stop_listener()
     file_transcription_service.shutdown()
     post_transcription_service.shutdown()
@@ -137,9 +141,11 @@ async def serve_ui(request: Request):
         if sharing_service.is_viewer(request):
             # 檢視者（區網共用）：頁面一載入就要知道角色與是否已登入，才不會先呼叫主持人才能用的 API
             logged_in = sharing_service.valid_session(request.cookies.get(sharing_service.COOKIE))
+            # 臨時網址（Cloudflare Quick Tunnel）不支援 SSE → AI 助手改用整段回覆
+            nostream = sharing_service.external_mode(request) == "quick"
             html = ui_path.read_text(encoding="utf-8").replace(
                 "<head>", '<head><meta name="meetingos-role" content="viewer" data-logged-in="'
-                + ("1" if logged_in else "0") + '">', 1)
+                + ("1" if logged_in else "0") + '" data-nostream="' + ("1" if nostream else "0") + '">', 1)
             return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
         return FileResponse(ui_path, media_type="text/html", headers={"Cache-Control": "no-cache"})
     return {"message": "MeetingOS API 執行中（找不到前端 frontend/index.html）", "docs": "/docs"}

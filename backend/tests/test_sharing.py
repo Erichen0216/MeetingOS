@@ -147,7 +147,7 @@ def test_changing_password_or_disabling_logs_everyone_out(enabled):
 def test_page_marks_viewer_role_and_login_state(enabled):
     c = _viewer(login=False)
     html = c.get("/").text
-    assert '<meta name="meetingos-role" content="viewer" data-logged-in="0">' in html
+    assert '<meta name="meetingos-role" content="viewer" data-logged-in="0" data-nostream="0">' in html
     assert c.get("/api/meetings").status_code == 401
     assert c.get("/api/auth/me").json() == {"role": "viewer", "logged_in": False}
     c.post("/api/auth/login", json={"password": PASSWORD})

@@ -2,7 +2,7 @@
 區網共用 API（services/sharing.py、.claude/SPEC-2026-12-12-lan-sharing.md）
 
 - 檢視者：登入 / 登出 / 查詢自己的角色（共用入口）
-- 主持人：共用設定、每場會議是否分享（只能從主持人入口使用；共用入口的守門層也不放行）
+- 主持人：共用設定、每場會議是否分享、外出連線（只能從主持人入口使用；共用入口的守門層也不放行）
 """
 
 from typing import Optional
@@ -10,7 +10,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from backend.services import sharing
+from backend.services import sharing, tunnel
 
 router = APIRouter(tags=["sharing"])
 
@@ -31,8 +31,9 @@ class LoginBody(BaseModel):
 def login(body: LoginBody, request: Request, response: Response):
     if not sharing.is_viewer(request):
         raise HTTPException(status_code=400, detail="主持人不需要登入")
+    # 外部入口的 client 已換成 CF-Connecting-IP（api/viewer_gate.py）
     ip = request.client.host if request.client else "?"
-    result, extra = sharing.login(ip, body.password)
+    result, extra = sharing.login(ip, body.password, external=bool(sharing.external_mode(request)))
     if result == "disabled":
         raise HTTPException(status_code=403, detail="主持人目前沒有開啟區網共用")
     if result == "locked":
@@ -67,10 +68,14 @@ class SharingUpdate(BaseModel):
     share_new_meetings: Optional[bool] = None
 
 
+def _sharing_status() -> dict:
+    return {**sharing.status(), "external": tunnel.status()}
+
+
 @router.get("/api/sharing")
 def get_sharing(request: Request):
     require_host(request)
-    return sharing.status()
+    return _sharing_status()
 
 
 @router.put("/api/sharing")
@@ -81,7 +86,55 @@ async def update_sharing(body: SharingUpdate, request: Request):
                        share_new=body.share_new_meetings)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return await sharing.apply_listener(request.app)
+    await sharing.apply_listener(request.app)
+    # 關閉共用、改成不夠長的密碼 → 外出連線一併關閉（連線失敗的錯誤狀態也一起清掉）
+    if tunnel.can_start(sharing.load()):
+        await tunnel.stop()
+    return _sharing_status()
+
+
+# ── 主持人：外出連線（Cloudflare 通道）──────────────────────────
+
+class TunnelUpdate(BaseModel):
+    mode: Optional[str] = Field(default=None, max_length=10)
+    token: Optional[str] = Field(default=None, max_length=4000)
+    hostname: Optional[str] = Field(default=None, max_length=260)
+    port: Optional[int] = None
+
+
+@router.put("/api/sharing/tunnel")
+def update_tunnel(body: TunnelUpdate, request: Request):
+    """改外出連線設定（通道開著時，下次開啟才生效）"""
+    require_host(request)
+    try:
+        sharing.update_tunnel(mode=body.mode, token=body.token, hostname=body.hostname, port=body.port)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _sharing_status()
+
+
+@router.post("/api/sharing/tunnel/start")
+async def start_tunnel(request: Request):
+    require_host(request)
+    try:
+        await tunnel.start(request.app)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _sharing_status()
+
+
+@router.post("/api/sharing/tunnel/stop")
+async def stop_tunnel(request: Request):
+    require_host(request)
+    await tunnel.stop()
+    return _sharing_status()
+
+
+@router.post("/api/sharing/tunnel/download")
+def download_cloudflared(request: Request):
+    require_host(request)
+    tunnel.start_download()
+    return _sharing_status()
 
 
 class SharedBody(BaseModel):

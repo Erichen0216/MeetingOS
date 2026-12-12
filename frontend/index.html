@@ -1102,6 +1102,8 @@
 const VIEWER_META = document.querySelector('meta[name="meetingos-role"]');
 const IS_VIEWER = !!VIEWER_META && VIEWER_META.content === 'viewer';
 const VIEWER_LOGGED_IN = IS_VIEWER && VIEWER_META.dataset.loggedIn === '1';
+// 從外出連線的臨時網址進來（Cloudflare Quick Tunnel 不支援 SSE）：AI 助手改用整段回覆
+const NO_STREAM = IS_VIEWER && VIEWER_META.dataset.nostream === '1';
 let viewerLoginShown = false;
 
 if (IS_VIEWER) {
@@ -2416,18 +2418,38 @@ async function runChat(q, input) {
     history.push({ role: 'assistant', content: reply });
     renderReply(reply, '<div class="chat-sources">' + ragBadge + '</div>' + sourcesHtml);
   };
+  const setSources = (sources, ragUsed) => {
+    if (sources && sources.length > 0) {
+      sourcesHtml = '<div class="chat-sources">' + sources.map(s => {
+        const methodBadge = s.method && s.method.includes('+') ? ' 🔀' : '';
+        return '<span class="source-tag">' + esc(s.speaker) + ' @ ' + esc(s.time) + ' (' + (Number(s.score)*100).toFixed(0) + '%)' + methodBadge + '</span>';
+      }).join('') + '</div>';
+    }
+    ragBadge = ragUsed
+      ? '<span class="source-tag" style="background:var(--accent-glow);color:var(--accent);">Hybrid RAG ✓</span>'
+      : '<span class="source-tag">全文</span>';
+  };
 
   try {
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       // 只送最近 10 輪（加上這一問）：對話越長，每次送給 AI 的內容越多、越慢也越貴
-      body: JSON.stringify({ meeting_ids: meetingIds, messages: history.slice(-CHAT_HISTORY_MAX), use_rag: true, stream: true })
+      body: JSON.stringify({ meeting_ids: meetingIds, messages: history.slice(-CHAT_HISTORY_MAX), use_rag: true, stream: !NO_STREAM })
     });
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       fail(typeof err.detail === 'string' ? err.detail : 'API 失敗');
+      return;
+    }
+
+    if (NO_STREAM) {
+      const d = await res.json();
+      setSources(d.sources, d.rag_used);
+      fullReply = d.reply || '';
+      finish();
+      area.scrollTop = area.scrollHeight;
       return;
     }
 
@@ -2455,15 +2477,7 @@ async function runChat(q, input) {
           const evt = JSON.parse(jsonStr);
 
           if (evt.type === 'sources') {
-            if (evt.sources && evt.sources.length > 0) {
-              sourcesHtml = '<div class="chat-sources">' + evt.sources.map(s => {
-                const methodBadge = s.method && s.method.includes('+') ? ' 🔀' : '';
-                return '<span class="source-tag">' + esc(s.speaker) + ' @ ' + esc(s.time) + ' (' + (Number(s.score)*100).toFixed(0) + '%)' + methodBadge + '</span>';
-              }).join('') + '</div>';
-            }
-            ragBadge = evt.rag_used
-              ? '<span class="source-tag" style="background:var(--accent-glow);color:var(--accent);">Hybrid RAG ✓</span>'
-              : '<span class="source-tag">全文</span>';
+            setSources(evt.sources, evt.rag_used);
           }
 
           else if (evt.type === 'chunk' && !finished) {
@@ -3616,6 +3630,36 @@ async function deleteFile(type, name) {
     <button class="btn-primary" style="margin-top:10px" onclick="applySharing()">套用共用設定</button>
     <div id="shStatus" style="font-size:12px;margin-top:8px"></div>
     <div style="font-size:10px;color:var(--text-muted);margin-top:4px">檢視者只能看分享的會議（錄音中也能從頭看起）、問 AI 助手、下載匯出的逐字稿；不能錄音、修改或刪除。上傳檔案轉的逐字稿與之前的會議預設不分享。第一次開啟時 Windows 會詢問是否允許連線，請選「私人網路」。網路內傳輸沒有加密，請只在公司、家裡等信任的網路使用；改密碼或關閉共用會讓所有檢視者登出。這一區按「套用共用設定」立即生效，不需要按下方的儲存</div>
+
+    <div id="tunnelSection" style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--border)">
+      <label style="font-size:11px;color:var(--accent);font-weight:600;letter-spacing:1px">🌍 外出連線（HTTPS）</label>
+      <div style="font-size:12px;color:var(--text-secondary);margin-top:4px">不在同一個網路的人也能用瀏覽器連進來（一樣要輸入檢視者密碼，權限與區網相同）</div>
+      <div style="display:flex;gap:14px;margin-top:8px;align-items:center;flex-wrap:wrap">
+        <label style="font-size:13px;color:var(--text-primary);display:flex;gap:6px;align-items:center"><input type="radio" name="tnMode" id="tnModeQuick" value="quick" onchange="onTunnelModeChange()" style="accent-color:var(--accent)">臨時網址（免帳號，每次開啟網址不同）</label>
+        <label style="font-size:13px;color:var(--text-primary);display:flex;gap:6px;align-items:center"><input type="radio" name="tnMode" id="tnModeNamed" value="named" onchange="onTunnelModeChange()" style="accent-color:var(--accent)">固定網址（自己的 Cloudflare 帳號與網域）</label>
+      </div>
+      <div id="tnNamedFields" style="display:none">
+        <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+          <span style="font-size:12px;color:var(--text-secondary);width:84px">通道金鑰</span>
+          <input type="password" id="tnToken" autocomplete="off" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
+        </div>
+        <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+          <span style="font-size:12px;color:var(--text-secondary);width:84px">公開網址</span>
+          <input type="text" id="tnHostname" maxlength="253" placeholder="meeting.example.com" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
+        </div>
+        <div id="tnNamedHint" style="font-size:10px;color:var(--text-muted);margin-top:4px"></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+        <span style="font-size:12px;color:var(--text-secondary);width:84px">本機連接埠</span>
+        <input type="number" id="tnPort" min="1024" max="65535" style="width:110px;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
+      </div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+        <button class="btn-primary" id="tnToggleBtn" onclick="toggleTunnel()">開啟外出連線</button>
+        <button id="tnDownloadBtn" onclick="downloadCloudflared()" style="display:none;padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);cursor:pointer;font-size:13px;font-family:inherit">⬇ 下載 cloudflared</button>
+      </div>
+      <div id="tnStatus" style="font-size:12px;margin-top:8px"></div>
+      <div style="font-size:10px;color:var(--text-muted);margin-top:4px">使用 Cloudflare 通道：資料會經過 Cloudflare 的伺服器（在那裡解密再轉送給這台電腦）。臨時網址是 Cloudflare 提供給測試用的服務，不保證隨時可用，AI 助手會整段回覆而不逐字顯示；正式使用建議改用固定網址。外出連線的檢視者密碼至少 12 個字；每次開啟程式都要重新按「開啟外出連線」，關閉區網共用時會一併關閉</div>
+    </div>
   </div>
 
   <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
@@ -3693,6 +3737,7 @@ function renderSharing(st) {
   pw.placeholder = st.has_password ? '已設定（留空表示不變）' : '至少 8 個字';
   const box = document.getElementById('shStatus');
   box.innerHTML = '';
+  if (st.external) renderTunnel(st.external);
   if (st.error) { box.style.color = 'var(--danger)'; box.textContent = '⚠️ ' + st.error; return; }
   if (!st.enabled) { box.style.color = 'var(--text-muted)'; box.textContent = '目前未開啟'; return; }
   box.style.color = 'var(--success)';
@@ -3705,6 +3750,118 @@ function renderSharing(st) {
     line.textContent = u;
     box.appendChild(line);
   });
+}
+
+// ── 外出連線（Cloudflare 通道）────────────────────
+let tunnelPollTimer = null;
+let tunnelFormMode = null;          // 使用者在畫面上選的方式（尚未送出前不被狀態更新蓋掉）
+
+function onTunnelModeChange() {
+  tunnelFormMode = document.getElementById('tnModeNamed').checked ? 'named' : 'quick';
+  document.getElementById('tnNamedFields').style.display = tunnelFormMode === 'named' ? 'block' : 'none';
+}
+
+function renderTunnel(ex) {
+  const mode = tunnelFormMode || ex.config_mode || 'quick';
+  document.getElementById(mode === 'named' ? 'tnModeNamed' : 'tnModeQuick').checked = true;
+  document.getElementById('tnNamedFields').style.display = mode === 'named' ? 'block' : 'none';
+  const tok = document.getElementById('tnToken');
+  if (document.activeElement !== tok) { tok.value = ''; tok.placeholder = ex.has_token ? '已設定（留空表示不變）' : '貼上 Cloudflare 後台的通道金鑰'; }
+  const host = document.getElementById('tnHostname');
+  if (document.activeElement !== host) host.value = ex.hostname || '';
+  const port = document.getElementById('tnPort');
+  if (document.activeElement !== port) port.value = ex.port || 8766;
+  document.getElementById('tnNamedHint').textContent =
+    '在 Cloudflare 後台（Zero Trust → Networks → Tunnels）建立通道，公開網址的服務填 http://localhost:' + (ex.port || 8766) + '，再把通道金鑰貼在這裡';
+  const on = ex.state === 'starting' || ex.state === 'running';
+  const btn = document.getElementById('tnToggleBtn');
+  btn.textContent = on ? '關閉外出連線' : '開啟外出連線';
+  const dl = ex.download || {};
+  const dlBtn = document.getElementById('tnDownloadBtn');
+  dlBtn.style.display = ex.binary ? 'none' : '';
+  dlBtn.disabled = dl.state === 'running';
+  dlBtn.textContent = dl.state === 'running'
+    ? '下載中… ' + (dl.total_bytes ? Math.round(dl.done_bytes * 100 / dl.total_bytes) + '%' : '')
+    : '⬇ 下載 cloudflared';
+  const box = document.getElementById('tnStatus');
+  box.innerHTML = '';
+  const line = (text, color, mono) => {
+    const el = document.createElement('div');
+    el.textContent = text;
+    el.style.color = color || '';
+    if (mono) el.style.cssText += ';font-family:monospace;font-size:11px;white-space:pre-wrap;word-break:break-all';
+    box.appendChild(el);
+    return el;
+  };
+  if (ex.state === 'running') {
+    line('🟢 外出連線已開啟。請與會者用瀏覽器打開：', 'var(--success)');
+    const u = line(ex.url || '（固定網址：請填入公開網址以顯示在這裡）', 'var(--text-primary)');
+    u.style.cssText += ';font-family:monospace;font-size:13px;user-select:all';
+    if (ex.url) {
+      const copy = document.createElement('button');
+      copy.textContent = '📋 複製網址';
+      copy.style.cssText = 'margin-top:4px;padding:4px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);cursor:pointer;font-size:12px';
+      copy.onclick = () => navigator.clipboard.writeText(ex.url).then(() => toast('已複製外出連線網址', 'success'));
+      box.appendChild(copy);
+    }
+  } else if (ex.state === 'starting') {
+    line('⏳ 正在連上 Cloudflare…', 'var(--warning)');
+  } else if (ex.state === 'error') {
+    line('⚠️ ' + ex.error, 'var(--danger)');
+  } else if (!ex.binary) {
+    line('需要 Cloudflare 的通道程式 cloudflared：按「下載 cloudflared」（從 GitHub 官方下載並核對 SHA256），或自行用 winget install Cloudflare.cloudflared 安裝', 'var(--text-muted)');
+  } else if (!ex.password_ok) {
+    line('外出連線的檢視者密碼至少要 ' + ex.min_password + ' 個字：請在上方重設密碼並按「套用共用設定」', 'var(--warning)');
+  } else {
+    line('目前未開啟', 'var(--text-muted)');
+  }
+  if (dl.state === 'error') line('⚠️ ' + dl.error, 'var(--danger)');
+  if (dl.state === 'done' && ex.binary && !on) line('✅ cloudflared 已下載並核對完成', 'var(--success)');
+  if (ex.log && ex.log.length && ex.state !== 'running') line(ex.log.join('\n'), 'var(--text-muted)', true);
+  // 連線中或下載中：設定畫面開著時持續更新
+  clearTimeout(tunnelPollTimer);
+  if ((ex.state === 'starting' || dl.state === 'running') && document.getElementById('settingsModal').style.display !== 'none') {
+    tunnelPollTimer = setTimeout(loadSharing, 1500);
+  }
+}
+
+async function tunnelRequest(method, url, body) {
+  const r = await fetch(url, {
+    method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+  }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) { toast('❌ ' + (typeof d.detail === 'string' ? d.detail : '外出連線操作失敗'), 'error'); return null; }
+  renderSharing(d);
+  return d;
+}
+
+async function toggleTunnel() {
+  const btn = document.getElementById('tnToggleBtn');
+  if (btn.textContent.startsWith('關閉')) {
+    if (await tunnelRequest('POST', '/api/sharing/tunnel/stop')) toast('外出連線已關閉', 'success');
+    return;
+  }
+  const body = {
+    mode: document.getElementById('tnModeNamed').checked ? 'named' : 'quick',
+    hostname: document.getElementById('tnHostname').value,
+    port: parseInt(document.getElementById('tnPort').value, 10) || 8766,
+  };
+  const tok = document.getElementById('tnToken').value;
+  if (tok) body.token = tok;
+  if (!await tunnelRequest('PUT', '/api/sharing/tunnel', body)) return;
+  tunnelFormMode = null;
+  btn.disabled = true;
+  btn.textContent = '連線中…';
+  const d = await tunnelRequest('POST', '/api/sharing/tunnel/start');
+  btn.disabled = false;
+  if (!d) { loadSharing(); return; }
+  const ex = d.external || {};
+  if (ex.state === 'running') toast('🌍 外出連線已開啟', 'success');
+  else if (ex.state === 'error') toast('⚠️ 外出連線失敗：' + ex.error, 'error');
+}
+
+async function downloadCloudflared() {
+  await tunnelRequest('POST', '/api/sharing/tunnel/download');
 }
 
 async function applySharing() {

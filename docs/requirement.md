@@ -215,6 +215,14 @@ python -m backend.main
 - FR-10.4 新錄音預設分享（可在設定關閉）；上傳檔案轉的逐字稿與既有的舊會議預設不分享；主持人可在歷史會議逐場切換（👥 / 🔒）。
 - FR-10.5 檢視者畫面隱藏所有控制，標示「👀 檢視模式」；錄音中晚到會先補上從頭的逐字稿再即時更新；手機等窄螢幕以分頁切換逐字稿與 AI 助手。主持人停止時，其他畫面（含主持人的其他分頁）只更新畫面，不再送出停止或匯出。
 
+### FR-11 外出連線（2026-12-13；規格 `.claude/SPEC-2026-12-13-external-access.md`）
+- FR-11.1 主持人在設定的「🌍 外出連線」以 Cloudflare 通道產生 HTTPS 網址：臨時網址（免帳號，每次不同）或固定網址（使用者自己的通道金鑰與網域）。權限與區網檢視者相同。
+- FR-11.2 通道只接到外部入口（預設 port 8766，綁 127.0.0.1）。只有外部入口以 `CF-Connecting-IP` 作為來源 IP（登入鎖定依此計算）並視為 HTTPS（cookie 加 Secure）；區網入口不讀這個標頭。
+- FR-11.3 開啟外出連線時檢視者密碼至少 12 字；外部登入另有總量鎖定（10 分鐘內錯 30 次 → 暫停外部登入 10 分鐘）。檢視者的回應都加上 X-Frame-Options: DENY、nosniff、no-referrer。
+- FR-11.4 不會在程式啟動時自動開啟；關閉區網共用、密碼改短、程式結束時一併關閉。通道金鑰存於 `backend/data/sharing.json`，不經 API 回傳，以環境變數傳給 cloudflared。
+- FR-11.5 臨時網址不支援 SSE：從臨時網址進來的檢視者，AI 助手改為整段回覆。
+- FR-11.6 找不到 cloudflared 時可一鍵下載（GitHub 官方 release，與 GitHub API 公布的 SHA256 比對，不符即刪除）。
+
 ---
 
 ## 6. 非功能需求
@@ -223,7 +231,7 @@ python -m backend.main
 | --- | --- | --- | --- |
 | NFR-1 | 隱私 | 原始音訊不離開本機 | ✅ STT 全在本機 |
 | NFR-2 | 隱私 | 逐字稿文字送往外部服務需由使用者明確選擇 | ⚠️ 選擇 openrouter / openai_compatible 後，摘要與問答會把逐字稿內容送到該服務 |
-| NFR-3 | 安全 | 主持人入口僅供本機存取，拒絕其他網站的請求；區網的人只能從需要登入的共用入口進來 | ✅ 跨站 HTTP / WebSocket 一律拒絕；`app.py` 綁 127.0.0.1，`backend.main` 的 `API_HOST` 預設也改為 127.0.0.1（2026-12-12）。區網共用見 FR-10。⚠️ 區網內傳輸未加密（HTTP），外出存取需另做 HTTPS |
+| NFR-3 | 安全 | 主持人入口僅供本機存取，拒絕其他網站的請求；區網的人只能從需要登入的共用入口進來 | ✅ 跨站 HTTP / WebSocket 一律拒絕；`app.py` 綁 127.0.0.1，`backend.main` 的 `API_HOST` 預設也改為 127.0.0.1（2026-12-12）。區網共用見 FR-10。⚠️ 區網內傳輸未加密（HTTP）；外出存取經 Cloudflare 通道為 HTTPS（FR-11，資料經過 Cloudflare） |
 | NFR-4 | 機密 | API Key 與個資不進版控、不出現在前端 | ✅ `.gitignore` 排除 `.env` 與 `backend/data/`；提交前 git hook 與 CI 以 `scripts/dev/check_private_files.py` 檢查檔案、金鑰值與個人 email；前端只拿到遮蔽值 |
 | NFR-5 | 延遲 | 說話後 2 秒內在畫面看到文字（暫定文字） | ✅ breeze-asr-25 即時模擬：落後 1.3 秒（中位數），90% ≤ 2.0 秒（FR-2.5） |
 | NFR-5c | 延遲 / 正確率（Intel 內顯） | 沒有 NVIDIA 顯示卡、有 Intel 內顯時維持 Breeze 的正確率 | ✅ Iris Xe（OpenVINO）：完整課程 95.10%；5 分鐘即時模擬暫定文字落後 4.1 秒、正式文字從開口算中位數 21.8 秒、約佔 1 個 CPU 核心 |

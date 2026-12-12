@@ -34,6 +34,13 @@ MIN_PASSWORD = 8
 SESSION_TTL_SEC = 12 * 3600
 MAX_FAILS = 5                        # 同一 IP 連續輸錯幾次後鎖定
 LOCK_SEC = 300
+EXTERNAL_KEY = "meetingos_external"  # ASGI scope：從外部入口（Cloudflare 通道）進來時標記模式 quick / named
+MIN_EXTERNAL_PASSWORD = 12           # 開啟外出連線時的密碼長度下限（網址公開在網際網路上）
+EXT_MAX_FAILS = 30                   # 外部登入全部加總：EXT_WINDOW_SEC 內錯幾次就暫停（防多個 IP 輪流猜）
+EXT_WINDOW_SEC = 600
+EXT_LOCK_SEC = 600
+DEFAULT_TUNNEL_PORT = 8766
+TUNNEL_MODES = ("quick", "named")
 _SHARED_CACHE_SEC = 5.0              # 即時逐字稿每一句都要查一次是否分享：短暫快取
 
 
@@ -45,6 +52,8 @@ def _bind_host() -> str:
 _lock = threading.Lock()
 _sessions: dict = {}                 # sha256(token) → 到期時間
 _fails: dict = {}                    # IP → [連續失敗次數, 鎖定到]
+_ext_fails: list = []                # 外部登入失敗的時間
+_ext_lock_until = 0.0
 _shared_cache: dict = {}             # 會議 ID → (是否分享, 查詢時間)
 
 _server = None                       # 共用入口的 uvicorn.Server
@@ -57,6 +66,11 @@ _server_error: Optional[str] = None
 def is_viewer(conn) -> bool:
     """Request / WebSocket 是否從共用入口進來（檢視者）"""
     return conn.scope.get(ROLE_KEY) == VIEWER
+
+
+def external_mode(conn) -> str:
+    """從外部入口進來時回傳 "quick" / "named"，否則空字串"""
+    return conn.scope.get(EXTERNAL_KEY) or ""
 
 
 # ── 設定檔 ──────────────────────────
@@ -80,6 +94,12 @@ def load() -> dict:
         "share_new_meetings": d.get("share_new_meetings", True) is not False,
         "salt": d.get("salt") or None,
         "hash": d.get("hash") or None,
+        # 密碼是否夠長可開外出連線（只存是否，不存密碼長度；這個欄位之前設定的密碼一律視為不夠長）
+        "pw_long": bool(d.get("pw_long")),
+        "tunnel_mode": d.get("tunnel_mode") if d.get("tunnel_mode") in TUNNEL_MODES else "quick",
+        "tunnel_token": d.get("tunnel_token") or None,      # 固定網址的通道金鑰：不經 API 回傳
+        "tunnel_hostname": d.get("tunnel_hostname") or "",
+        "tunnel_port": int(d.get("tunnel_port") or DEFAULT_TUNNEL_PORT),
     }
 
 
@@ -114,9 +134,12 @@ def update(enabled: Optional[bool] = None, password: Optional[str] = None, port:
             raise ValueError(f"密碼至少要 {MIN_PASSWORD} 個字")
         d["salt"] = secrets.token_hex(16)
         d["hash"] = _hash(password, d["salt"])
+        d["pw_long"] = len(password) >= MIN_EXTERNAL_PASSWORD
     if port is not None:
         if not 1024 <= int(port) <= 65535:
             raise ValueError("連接埠要在 1024～65535 之間")
+        if int(port) == d["tunnel_port"]:
+            raise ValueError("連接埠不能和外出連線用的連接埠相同")
         d["port"] = int(port)
     if share_new is not None:
         d["share_new_meetings"] = bool(share_new)
@@ -129,20 +152,64 @@ def update(enabled: Optional[bool] = None, password: Optional[str] = None, port:
         logout_all()               # 改密碼 / 關閉共用：已登入的檢視者全部登出
 
 
+_HOSTNAME_RE = r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
+_TOKEN_RE = r"[A-Za-z0-9+/=_-]{40,4000}"
+
+
+def update_tunnel(mode: Optional[str] = None, token: Optional[str] = None, hostname: Optional[str] = None,
+                  port: Optional[int] = None) -> None:
+    """改外出連線設定（不啟動 / 停止通道）。格式不對 → ValueError。token 給空字串表示清除"""
+    import re
+    d = load()
+    if mode is not None:
+        if mode not in TUNNEL_MODES:
+            raise ValueError("外出連線方式只能是臨時網址或固定網址")
+        d["tunnel_mode"] = mode
+    if token is not None:
+        token = token.strip()
+        if token and not re.fullmatch(_TOKEN_RE, token):
+            raise ValueError("通道金鑰格式不對：請貼上 Cloudflare 後台顯示的整串金鑰")
+        d["tunnel_token"] = token or None
+    if hostname is not None:
+        h = hostname.strip().lower().removeprefix("https://").removeprefix("http://").rstrip("/")
+        if h and not re.fullmatch(_HOSTNAME_RE, h):
+            raise ValueError("公開網址格式不對，例如 meeting.example.com")
+        d["tunnel_hostname"] = h
+    if port is not None:
+        if not 1024 <= int(port) <= 65535:
+            raise ValueError("連接埠要在 1024～65535 之間")
+        if int(port) == d["port"]:
+            raise ValueError("外出連線用的連接埠不能和區網共用的相同")
+        d["tunnel_port"] = int(port)
+    _save(d)
+
+
 # ── 登入 ──────────────────────────
 
-def login(ip: str, password: str):
-    """回傳 ("ok", token) / ("wrong", 剩餘次數) / ("locked", 剩餘秒數) / ("disabled", None)"""
+def login(ip: str, password: str, external: bool = False):
+    """回傳 ("ok", token) / ("wrong", 剩餘次數) / ("locked", 剩餘秒數) / ("disabled", None)
+    external：從外部入口登入，另外計入外部登入的總量鎖定"""
+    global _ext_lock_until
     d = load()
     if not (d["enabled"] and d["salt"] and d["hash"]):
         return "disabled", None
     now = time.time()
     with _lock:
+        if external and _ext_lock_until > now:
+            return "locked", int(_ext_lock_until - now) + 1
         fails, until = _fails.get(ip, [0, 0.0])
         if until > now:
             return "locked", int(until - now) + 1
     ok = hmac.compare_digest(_hash(password or "", d["salt"]), d["hash"])
     with _lock:
+        if not ok and external:
+            _ext_fails[:] = [t for t in _ext_fails if t > now - EXT_WINDOW_SEC] + [now]
+            if len(_ext_fails) >= EXT_MAX_FAILS:
+                _ext_fails.clear()
+                _ext_lock_until = now + EXT_LOCK_SEC
+                logger.warning(f"External viewer login paused for {EXT_LOCK_SEC}s after "
+                               f"{EXT_MAX_FAILS} failed attempts in {EXT_WINDOW_SEC}s.")
+                return "locked", EXT_LOCK_SEC
         if not ok:
             fails += 1
             if fails >= MAX_FAILS:
@@ -270,13 +337,13 @@ def status() -> dict:
     }
 
 
-def _bind(port: int) -> socket.socket:
+def _bind(port: int, host: Optional[str] = None) -> socket.socket:
     """自己先綁定 port：綁定失敗時 uvicorn 會呼叫 sys.exit，在同一個事件迴圈裡會讓整個程式結束"""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):       # Windows：不讓其他程式搶用同一個 port
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
     try:
-        sock.bind((_bind_host(), port))
+        sock.bind((host or _bind_host(), port))
     except OSError:
         sock.close()
         raise
@@ -288,16 +355,11 @@ async def apply_listener(app) -> dict:
     """依設定啟動 / 停止共用入口（需在主程式的事件迴圈中呼叫：WebSocket 推送與錄音狀態都在這個迴圈）"""
     global _server, _server_task, _server_error
     await stop_listener()
+    _server_error = None
     d = load()
     if not (d["enabled"] and d["salt"] and d["hash"]):
         return status()
-    import uvicorn
     from backend.api.viewer_gate import ViewerGate
-
-    class _Server(uvicorn.Server):
-        @contextlib.contextmanager
-        def capture_signals(self):     # 不接管 Ctrl+C 等訊號（由主持人入口的伺服器處理）
-            yield
 
     try:
         sock = _bind(d["port"])
@@ -305,20 +367,44 @@ async def apply_listener(app) -> dict:
         _server_error = f"連接埠 {d['port']} 已被其他程式使用，請換一個"
         logger.warning(f"Sharing port {d['port']} is in use.")
         return status()
-    cfg = uvicorn.Config(ViewerGate(app), lifespan="off", log_level="warning", proxy_headers=False)
-    server = _Server(cfg)
-    _server, _server_error = server, None
-    _server_task = asyncio.get_running_loop().create_task(server.serve(sockets=[sock]))
-    for _ in range(100):
-        if server.started or _server_task.done():
-            break
-        await asyncio.sleep(0.05)
-    if not server.started:
+    _server, _server_task = await serve(ViewerGate(app), sock)
+    if not _server.started:
         _server_error = "共用入口啟動失敗（詳細原因見後端記錄）"
         logger.error("Sharing listener failed to start.")
     else:
+        _server_error = None
         logger.info(f"Sharing listener started on port {d['port']}.")
     return status()
+
+
+async def serve(asgi_app, sock: socket.socket):
+    """在目前的事件迴圈啟動一個 uvicorn 伺服器（共用入口 / 外部入口），回傳 (server, task)；
+    server.started 為 False 表示啟動失敗"""
+    import uvicorn
+
+    class _Server(uvicorn.Server):
+        @contextlib.contextmanager
+        def capture_signals(self):     # 不接管 Ctrl+C 等訊號（由主持人入口的伺服器處理）
+            yield
+
+    cfg = uvicorn.Config(asgi_app, lifespan="off", log_level="warning", proxy_headers=False)
+    server = _Server(cfg)
+    task = asyncio.get_running_loop().create_task(server.serve(sockets=[sock]))
+    for _ in range(100):
+        if server.started or task.done():
+            break
+        await asyncio.sleep(0.05)
+    return server, task
+
+
+async def stop_server(server, task) -> None:
+    if server is None:
+        return
+    server.should_exit = True
+    try:
+        await asyncio.wait_for(task, timeout=10)
+    except Exception:
+        task.cancel()
 
 
 async def stop_listener() -> None:
@@ -327,9 +413,5 @@ async def stop_listener() -> None:
     _server, _server_task = None, None
     if server is None:
         return
-    server.should_exit = True
-    try:
-        await asyncio.wait_for(task, timeout=10)
-    except Exception:
-        task.cancel()
+    await stop_server(server, task)
     logger.info("Sharing listener stopped.")

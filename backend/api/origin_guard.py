@@ -63,7 +63,8 @@ class SameOriginGuard:
                 await self._reject(scope, receive, send)
                 return
             origin = headers.get(b"origin")
-            if origin is not None:
+            # 外部入口：守門層已確認 Origin 是通道的公開網址（cloudflared 轉送時 Host 可能被改成本機位址）
+            if origin is not None and not (viewer and scope.get("meetingos_public_origin")):
                 if not _is_same_origin(origin.decode("latin-1"), host):
                     await self._reject(scope, receive, send)
                     return
