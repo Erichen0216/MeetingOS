@@ -875,6 +875,33 @@
   .s-row .modal-input {
     flex: 1;
   }
+  /* ── 區網共用：檢視者模式（從共用入口打開；見 IS_VIEWER）── */
+  .viewer-only { display: none !important; }
+  body.viewer .viewer-only { display: inline-flex !important; }
+  body.viewer .host-only, body.viewer .seg-actions { display: none !important; }
+  .viewer-badge { align-items: center; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; color: var(--accent); border: 1px solid var(--accent); white-space: nowrap; }
+  .viewer-logout { margin-left: 6px; padding: 2px 10px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text-secondary); font-size: 11px; cursor: pointer; font-family: inherit; }
+  .viewer-login { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: var(--bg-900); padding: 16px; }
+  .viewer-login-box { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 10px; background: var(--bg-700); border: 1px solid var(--border); border-radius: 16px; padding: 24px; }
+  .viewer-login-title { font-size: 16px; font-weight: 600; color: var(--text-primary); }
+  .viewer-login-hint { font-size: 12px; color: var(--text-muted); }
+  .viewer-login-box input { padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-600); color: var(--text-primary); font-size: 15px; font-family: inherit; }
+  .viewer-login-box button { padding: 10px; font-size: 14px; }
+  .viewer-login-error { min-height: 16px; font-size: 12px; color: var(--danger); }
+  .viewer-tabs { display: none; }
+  @media (max-width: 760px) {
+    body.viewer .main { grid-template-columns: 1fr; padding-bottom: 52px; }
+    body.viewer:not(.tab-ai) .right-panel { display: none; }
+    body.viewer.tab-ai .left-panel { display: none; }
+    body.viewer .viewer-tabs { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 900; background: var(--bg-800); border-top: 1px solid var(--border); }
+    .viewer-tabs button { flex: 1; padding: 14px 0; background: none; border: none; color: var(--text-muted); font-size: 14px; font-family: inherit; }
+    .viewer-tabs button.active { color: var(--accent); font-weight: 600; }
+    body.viewer .rec-controls { flex-wrap: wrap; }
+    /* 逐字稿分頁本身就即時更新：不另外開字幕面板（固定在底部，會蓋住 AI 助手的輸入框） */
+    body.viewer .subtitle-panel, body.viewer #subtitleBtn { display: none !important; }
+    body.viewer .system-status { display: none; }
+    body.viewer .viewer-logout, body.viewer .rec-status { white-space: nowrap; }
+  }
 </style>
 </head>
 <body>
@@ -889,6 +916,8 @@
     <span id="sysStatusText" style="font-size:11px">系統執行中</span>
   </div>
   <button class="sys-btn start" id="sysBtn" style="display:none;" onclick="toggleSystem()">▶ 啟動系統</button>
+  <span class="viewer-only viewer-badge" title="從區網共用連線：只能看分享的會議、問 AI 助手">👀 檢視模式</span>
+  <button class="viewer-only viewer-logout" onclick="viewerLogout()">登出</button>
 
   <!-- Theme Toggle -->
   <label class="theme-toggle" title="切換深色/淺色主題">
@@ -912,13 +941,13 @@
       <span class="rec-timer" id="recTimer">00:00:00</span>
       <span class="rec-status" id="recStatusText">尚未錄製</span>
       <div class="rec-controls">
-        <button class="rec-btn start-rec" id="recBtn" onclick="startLocalRec()">⏺ 開始錄製</button>
-        <button class="rec-btn pause-rec" id="pauseBtn" onclick="togglePause()" style="display:none">⏸ 暫停</button>
-        <button class="rec-btn stop-rec" id="stopBtn" onclick="stopRecord()" style="display:none">⏹ 停止</button>
+        <button class="rec-btn start-rec host-only" id="recBtn" onclick="startLocalRec()">⏺ 開始錄製</button>
+        <button class="rec-btn pause-rec host-only" id="pauseBtn" onclick="togglePause()" style="display:none">⏸ 暫停</button>
+        <button class="rec-btn stop-rec host-only" id="stopBtn" onclick="stopRecord()" style="display:none">⏹ 停止</button>
         <button class="subtitle-btn" id="subtitleBtn" onclick="toggleSubtitle()" title="即時字幕">💬 字幕</button>
-        <button class="subtitle-btn" id="filesBtn" onclick="toggleFileBrowser()" title="檔案管理">📁 檔案</button>
+        <button class="subtitle-btn host-only" id="filesBtn" onclick="toggleFileBrowser()" title="檔案管理">📁 檔案</button>
         <button class="subtitle-btn" id="historyBtn" onclick="toggleMeetingHistory()" title="歷史會議回放">📂 歷史</button>
-        <button class="subtitle-btn" id="settingsBtn" onclick="toggleSettings()" title="系統設定">⚙️ 設定</button>
+        <button class="subtitle-btn host-only" id="settingsBtn" onclick="toggleSettings()" title="系統設定">⚙️ 設定</button>
         <span class="ws-status"><span class="ws-dot" id="wsDot"></span><span id="wsLabel">離線</span></span>
       </div>
     </div>
@@ -939,7 +968,7 @@
       </div>
 
       <!-- Source Selector (F5a) -->
-      <div class="panel" id="sourcePanel">
+      <div class="panel host-only" id="sourcePanel">
         <div class="panel-header" onclick="togglePanel('sourcePanel')">
           <span class="panel-title">🎥 鏡頭/畫面來源 (F5a)</span>
           <span class="panel-collapse">▾</span>
@@ -954,7 +983,7 @@
       </div>
 
       <!-- Region Selector (F5b) -->
-      <div class="panel" id="regionPanel">
+      <div class="panel host-only" id="regionPanel">
         <div class="panel-header" onclick="togglePanel('regionPanel')">
           <span class="panel-title">✂️ 錄製範圍 (F5b)</span>
           <span class="panel-collapse">▾</span>
@@ -1060,6 +1089,121 @@
 <!-- Toast Area -->
 <div class="toast-area" id="toastArea"></div>
 
+<!-- 區網共用的檢視者（手機等窄螢幕）：逐字稿與 AI 助手分頁 -->
+<div class="viewer-tabs">
+  <button data-tab="transcript" class="active" onclick="showViewerTab('transcript')">📝 逐字稿</button>
+  <button data-tab="ai" onclick="showViewerTab('ai')">🤖 AI 助手</button>
+</div>
+
+<script>
+// ── 區網共用：檢視者模式 ───────────────────────────
+// 從共用入口（區網網址）打開時，後端在 <head> 放入 meetingos-role（backend/main.py）。
+// 檢視者只能看分享的會議、問 AI 助手、下載匯出的逐字稿；錄音、設定、檔案、編輯等控制一律隱藏（後端也會拒絕）
+const VIEWER_META = document.querySelector('meta[name="meetingos-role"]');
+const IS_VIEWER = !!VIEWER_META && VIEWER_META.content === 'viewer';
+const VIEWER_LOGGED_IN = IS_VIEWER && VIEWER_META.dataset.loggedIn === '1';
+let viewerLoginShown = false;
+
+if (IS_VIEWER) {
+  document.body.classList.add('viewer');
+  // 登入過期（主持人改密碼、關閉共用、程式重開）：任何 API 回 401 就回到登入畫面
+  const rawFetch = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const r = await rawFetch(...args);
+    if (r.status === 401 && !String(args[0]).startsWith('/api/auth/')) showViewerLogin('登入已過期，請重新輸入密碼');
+    return r;
+  };
+}
+
+function showViewerLogin(message) {
+  if (viewerLoginShown) return;
+  viewerLoginShown = true;
+  if (typeof ws !== 'undefined' && ws) { try { ws.onclose = null; ws.close(); } catch (e) {} }
+  const box = document.createElement('div');
+  box.id = 'viewerLogin';
+  box.className = 'viewer-login';
+  box.innerHTML = '<form class="viewer-login-box" onsubmit="event.preventDefault();viewerLogin()">' +
+    '<div class="logo">⬡ MeetingOS</div>' +
+    '<div class="viewer-login-title">會議逐字稿（檢視）</div>' +
+    '<div class="viewer-login-hint">請輸入主持人提供的密碼</div>' +
+    '<input type="password" id="vlPassword" autocomplete="current-password" placeholder="密碼">' +
+    '<button type="submit" class="btn-primary">進入</button>' +
+    '<div id="vlError" class="viewer-login-error"></div></form>';
+  document.body.appendChild(box);
+  if (message) document.getElementById('vlError').textContent = message;
+  setTimeout(() => document.getElementById('vlPassword').focus(), 50);
+}
+
+async function viewerLogin() {
+  const input = document.getElementById('vlPassword');
+  const err = document.getElementById('vlError');
+  err.textContent = '';
+  try {
+    const r = await fetch('/api/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: input.value }),
+    });
+    if (r.ok) { location.reload(); return; }
+    const d = await r.json().catch(() => ({}));
+    err.textContent = typeof d.detail === 'string' ? d.detail : '登入失敗';
+  } catch (e) {
+    err.textContent = '連不上主持人的電腦，請確認在同一個網路';
+  }
+  input.select();
+}
+
+async function viewerLogout() {
+  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
+  location.reload();
+}
+
+async function checkViewerSession() {
+  const r = await fetch('/api/auth/me').catch(() => null);
+  const d = r && r.ok ? await r.json() : null;
+  if (d && d.role === 'viewer' && !d.logged_in) showViewerLogin('登入已過期，請重新輸入密碼');
+}
+
+// 錄音中、但主持人沒有分享這場：只說明，不顯示內容
+function showUnsharedRecordingNote() {
+  document.getElementById('recStatusText').textContent = '主持人正在錄音（未分享）';
+  document.getElementById('transcriptArea').innerHTML =
+    '<div class="transcript-placeholder" style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">' +
+    '主持人正在錄一場沒有分享的會議<br/>主持人分享後，重新整理頁面即可看到</div>';
+}
+
+// 手機等窄螢幕：逐字稿與 AI 助手分頁切換
+function showViewerTab(tab) {
+  document.body.classList.toggle('tab-ai', tab === 'ai');
+  document.querySelectorAll('.viewer-tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+}
+
+// 回放時載入主持人匯出的摘要；download 為 true 時在 AI 助手區顯示下載連結
+async function loadViewerExport(meetingId, download) {
+  const r = await fetch('/api/meetings/' + encodeURIComponent(meetingId) + '/exports').catch(() => null);
+  const d = r && r.ok ? await r.json() : null;
+  if (!d || !d.exported) {
+    if (download) toast('ℹ️ 主持人還沒有匯出這場會議的逐字稿檔', 'error');
+    return;
+  }
+  if (currentMeetingId !== meetingId) return;
+  const summaryEl = document.querySelector('.summary-area');
+  if (summaryEl && d.summary) {
+    summaryEl.innerHTML = '<div class="summary-title">📋 會議摘要</div>' +
+      d.summary.split('\n').map(l => '<div class="summary-item">' + esc(l) + '</div>').join('');
+  }
+  if (!download) return;
+  const base = '/api/meetings/' + encodeURIComponent(meetingId) + '/download/';
+  const links = [[d.txt_name, '📝 下載逐字稿'], [d.json_name, '📊 下載 JSON']].filter(x => x[0]).map(([name, label]) =>
+    '<a href="' + base + encodeURIComponent(name) + '" download style="color:var(--accent);text-decoration:none;' +
+    'padding:4px 10px;border:1px solid var(--accent);border-radius:6px;font-size:11px">' + label + '</a>').join('');
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-bubble';
+  bubble.innerHTML = '<div class="chat-a" style="background:var(--bg-500)"><strong>📦 會議逐字稿</strong>' +
+    '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' + links + '</div></div>';
+  document.getElementById('chatArea').appendChild(bubble);
+  if (window.matchMedia('(max-width: 760px)').matches) showViewerTab('ai');
+  bubble.scrollIntoView({ block: 'nearest' });
+}
+</script>
 <script>
 // ── System State ───────────────────────────────
 let systemRunning = true;
@@ -1075,6 +1219,7 @@ const speakerColorMap = {};
 let speakerColorIndex = 0;
 
 function connectWebSocket() {
+  if (viewerLoginShown) return;
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${protocol}//${location.host}/ws/transcript`;
 
@@ -1103,6 +1248,7 @@ function connectWebSocket() {
   };
 
   ws.onclose = () => {
+    if (IS_VIEWER) checkViewerSession();
     document.getElementById('wsDot').classList.remove('connected');
     document.getElementById('wsLabel').textContent = '離線';
     scheduleReconnect();
@@ -1115,7 +1261,7 @@ function connectWebSocket() {
 }
 
 function scheduleReconnect() {
-  if (wsReconnectTimer) return;
+  if (wsReconnectTimer || viewerLoginShown) return;
   wsReconnectTimer = setTimeout(() => {
     wsReconnectTimer = null;
     connectWebSocket();
@@ -1370,7 +1516,8 @@ function onMeetingStart(data, restored) {
     startTimer();
   }
 
-  toast(restored ? '🔴 錄音進行中（已恢復畫面）' : `🔴 錄製開始 — ${data.channel_name || '語音頻道'}`, 'success');
+  toast(IS_VIEWER ? '🔴 主持人正在錄音' + (restored ? '，已從頭載入逐字稿' : '')
+        : (restored ? '🔴 錄音進行中（已恢復畫面）' : `🔴 錄製開始 — ${data.channel_name || '語音頻道'}`), 'success');
 
   // 清除範例資料
   document.getElementById('transcriptArea').innerHTML = '';
@@ -1390,6 +1537,7 @@ async function restoreRecordingState() {
   if (!r || !r.ok) return;
   const st = await r.json();
   if (st.post_transcription) onPostTranscription(st.post_transcription);
+  if (IS_VIEWER && st.recording_state !== 'idle' && !st.current_meeting_shared) { showUnsharedRecordingNote(); return; }
   if (!st.current_meeting_id || st.recording_state === 'idle' || recording) return;
   const mid = st.current_meeting_id;
   onMeetingStart({ meeting_id: mid, live: st.live_transcription !== false }, true);
@@ -1407,25 +1555,20 @@ async function restoreRecordingState() {
   });
 }
 
+// 錄音停止的通知（後端停止完成後送出）。按停止的這個畫面已由 stopRecord 處理（recording 已是 false）；
+// 其他畫面（主持人的其他分頁、區網共用的檢視者）只更新畫面，不再送出停止或匯出
+// （原本收到通知就呼叫 stopRecord：其他分頁會再送一次停止並重複匯出）
 function onMeetingStop(data) {
   removePartials();
-  if (recording) {
-    stopRecord();
+  if (!recording || stoppingRec || data.meeting_id !== currentMeetingId) return;
+  endRecordingUI();
+  if (data.empty) {
+    currentMeetingId = null;
+    toast('ℹ️ 錄音已停止，這次沒有錄到語音');
+  } else {
+    // 保留 currentMeetingId：停止後仍可對這場提問；背景轉出的段落也會補上（after_meeting）
+    toast(data.pending ? '⏹ 錄音已停止，剩下的語音在背景轉成逐字稿' : '⏹ 錄音已停止', 'success');
   }
-  const dur = data.duration_sec || 0;
-  const m = Math.floor(dur / 60);
-  const s = Math.floor(dur % 60);
-  toast(`⏹ 錄製完成！時長: ${m}:${String(s).padStart(2,'0')}`);
-
-  // 顯示逐字稿 + 摘要
-  if (data.transcript_file) {
-    toast(`📝 逐字稿已儲存：${data.transcript_file}`, 'success');
-  }
-  if (data.summary) {
-    showSummaryPopup(data.summary);
-  }
-  
-  // 停止後如果還要問問題，可以保留 meetingId，但如果想要新的會議要清除，暫且保留。
 }
 
 // ── System Toggle ──────────────────────────────
@@ -1547,7 +1690,7 @@ function onSourceToggle(cb, sourceId) {
 }
 
 // 系統啟動時載入來源
-setTimeout(refreshSources, 2000);
+if (!IS_VIEWER) setTimeout(refreshSources, 2000);
 
 // ── Recording ──────────────────────────────────
 function toggleRecord() {
@@ -1700,9 +1843,9 @@ async function togglePause() {
 }
 
 let stoppingRec = false;   // 停止請求進行中：後端要轉完最後一段（最多約 20 秒，其餘改在背景轉）再匯出
-function stopRecord() {
+// 錄音結束時的畫面（按停止的畫面與收到停止通知的其他畫面共用）
+function endRecordingUI() {
   recording = false; paused = false;
-  stoppingRec = true;
   clearInterval(timerInterval);
   // 若在暫停狀態下停止，重設暫停按鈕，避免下次錄製一開始就顯示「繼續」
   document.getElementById('pauseBtn').textContent = '⏸ 暫停';
@@ -1713,6 +1856,11 @@ function stopRecord() {
   document.getElementById('stopBtn').style.display = 'none';
   document.getElementById('recStatusText').textContent = '尚未錄製';
   document.querySelectorAll('#transcriptArea .live-off-note, #subtitleScroll .live-off-note').forEach(el => el.remove());
+}
+
+function stopRecord() {
+  endRecordingUI();
+  stoppingRec = true;
   toast('⏹ 錄製已停止，正在處理最後的語音並生成摘要...');
 
   // 先記下這場的會議 ID：等待停止期間若又開始新的一場，currentMeetingId 會被改掉
@@ -1820,6 +1968,7 @@ function segRawText(segEl) {
 }
 
 function editSegment(segEl) {
+  if (IS_VIEWER) return;
   if (!segEl || !segEl.dataset.id || segEl.classList.contains('partial') || segEl.querySelector('.seg-editor')) return;
   if (!segEl.dataset.meeting) { toast('❌ 找不到這段所屬的會議，請重新開啟會議後再修改', 'error'); return; }
   const speaker = segEl.querySelector('.seg-speaker').textContent;
@@ -1972,6 +2121,7 @@ function applySegmentUpdate(s) {
 }
 
 async function deleteSegment(segEl) {
+  if (IS_VIEWER) return;
   const text = segRawText(segEl);
   if (!confirm('確定要刪除這段逐字稿嗎？\n\n「' + (text.length > 60 ? text.slice(0, 60) + '…' : text) + '」')) return;
   const id = segEl.dataset.id;
@@ -2008,7 +2158,7 @@ async function loadMeetingHistory(meetingId) {
   // 錄音中開啟歷史會議：原本會把畫面換成舊會議、問答對象改成舊會議，
   // 新的逐字稿接在舊會議畫面後面，停止時匯出的也是舊會議
   if (recording) {
-    toast('⚠️ 錄音中無法開啟歷史會議，請先停止錄音', 'error');
+    toast(IS_VIEWER ? '⚠️ 會議進行中，結束後才能開啟歷史會議' : '⚠️ 錄音中無法開啟歷史會議，請先停止錄音', 'error');
     return;
   }
   // 停止後還在轉最後一段與匯出：此時換畫面，上一場最後的段落與摘要會出現在這場的畫面上
@@ -2034,9 +2184,11 @@ async function loadMeetingHistory(meetingId) {
     const area = document.getElementById('transcriptArea');
     area.innerHTML = '<div style="text-align:center;color:var(--accent);font-size:11px;padding:8px;border-bottom:1px solid var(--border)">📂 回放：' +
       esc(meeting.title || meeting.channel_name || '未命名會議') +
-      '<button data-mid="' + esc(meetingId) + '" onclick="exportFromHistory(this.dataset.mid)" title="以目前的逐字稿（含編輯過的內容）重新匯出" style="margin-left:8px;background:none;border:1px solid var(--accent);border-radius:6px;color:var(--accent);font-size:10px;padding:1px 6px;cursor:pointer">📄 匯出</button>' +
+      (IS_VIEWER
+        ? '<button data-mid="' + esc(meetingId) + '" onclick="loadViewerExport(this.dataset.mid, true)" title="下載主持人匯出的逐字稿檔" style="margin-left:8px;background:none;border:1px solid var(--accent);border-radius:6px;color:var(--accent);font-size:10px;padding:1px 6px;cursor:pointer">⬇ 下載</button>'
+        : '<button data-mid="' + esc(meetingId) + '" onclick="exportFromHistory(this.dataset.mid)" title="以目前的逐字稿（含編輯過的內容）重新匯出" style="margin-left:8px;background:none;border:1px solid var(--accent);border-radius:6px;color:var(--accent);font-size:10px;padding:1px 6px;cursor:pointer">📄 匯出</button>') +
       processingNoteHtml(meeting) +
-      '<div style="color:var(--text-muted);font-size:10px;margin-top:2px">滑過段落按 ✏️ 或雙擊文字可以修改</div></div>';
+      '<div class="host-only" style="color:var(--text-muted);font-size:10px;margin-top:2px">滑過段落按 ✏️ 或雙擊文字可以修改</div></div>';
 
     td.segments.forEach(seg => {
       const time = seg.time_display || new Date(seg.timestamp * 1000).toISOString().substr(11, 8);
@@ -2052,6 +2204,7 @@ async function loadMeetingHistory(meetingId) {
 
     // 設定 AI 助手 context 為此會議
     currentMeetingId = meetingId;
+    if (IS_VIEWER) loadViewerExport(meetingId, false);      // 主持人匯出過就顯示摘要
     const sel = document.getElementById('meetingContextSelect');
     if (sel) {
       // 確認選項存在
@@ -2114,8 +2267,11 @@ async function renderHistoryList() {
         '<div style="display:flex;align-items:center"><div class="hist-title" style="flex:1;font-size:13px;color:var(--text-primary);font-weight:500">' + esc(title) + '</div>' +
         // 標示放在 .hist-title 外面：改名、刪除時讀取的名稱不會帶到這幾個字
         (processing ? '<span class="hist-processing" title="還在轉成逐字稿" style="margin-left:6px;font-size:10px;color:var(--warning);border:1px solid currentColor;border-radius:6px;padding:0 5px;white-space:nowrap">⏳ 轉錄中</span>' : '') +
-        '<button title="改名" style="' + btn + '" onclick="event.stopPropagation();renameMeeting(this.closest(\'[data-id]\').dataset.id)">✏️</button>' +
-        '<button title="刪除" style="' + btn + '" onclick="event.stopPropagation();deleteMeeting(this.closest(\'[data-id]\').dataset.id)">🗑</button></div>' +
+        '<button class="host-only" title="' + (m.shared ? '已分享給區網共用的檢視者（點一下取消）' : '沒有分享（點一下分享給區網共用的檢視者）') +
+          '" style="' + btn + (m.shared ? ';color:var(--accent);border-color:var(--accent)' : '') +
+          '" onclick="event.stopPropagation();toggleMeetingShared(this.closest(\'[data-id]\').dataset.id,' + (!m.shared) + ')">' + (m.shared ? '👥' : '🔒') + '</button>' +
+        '<button class="host-only" title="改名" style="' + btn + '" onclick="event.stopPropagation();renameMeeting(this.closest(\'[data-id]\').dataset.id)">✏️</button>' +
+        '<button class="host-only" title="刪除" style="' + btn + '" onclick="event.stopPropagation();deleteMeeting(this.closest(\'[data-id]\').dataset.id)">🗑</button></div>' +
         '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">' + date + ' · ' + (processing ? '已轉好 ' + segs + ' 段' : segs + ' 段逐字稿') + '</div>' +
         '</div>';
     }).join('') + (d.total > d.meetings.length
@@ -2124,6 +2280,16 @@ async function renderHistoryList() {
   } catch (e) {
     document.getElementById('historyList').innerHTML = '<div style="color:var(--danger)">載入失敗：' + esc(e.message) + '</div>';
   }
+}
+
+// 主持人：這場要不要分享給區網共用的檢視者
+async function toggleMeetingShared(id, shared) {
+  const r = await fetch('/api/meetings/' + encodeURIComponent(id) + '/shared', {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shared }),
+  }).catch(() => null);
+  if (!r || !r.ok) { toast('❌ 變更分享失敗', 'error'); return; }
+  toast(shared ? '👥 已分享給檢視者' : '🔒 已取消分享', 'success');
+  renderHistoryList();
 }
 
 async function renameMeeting(id) {
@@ -2339,6 +2505,7 @@ async function refreshMeetingList() {
         sel.appendChild(o);
       });
     }
+    if (IS_VIEWER) sel.querySelector('option[value="ALL"]').textContent = '🌐 全部分享的會議';
     if ([...sel.options].find(o => o.value === cur)) sel.value = cur;
   } catch(e) {}
 }
@@ -2450,12 +2617,15 @@ document.addEventListener('keydown', e => {
     }
   });
 
+  // 檢視者還沒登入：只顯示登入畫面（其他 API 都要登入）
+  if (IS_VIEWER && !VIEWER_LOGGED_IN) { showViewerLogin(); return; }
+
   // WebSocket — 嘗試連接後端
   connectWebSocket();
   restoreRecordingState();
 
-  // 第一次開啟：詢問是否啟用 AI 問答（API 金鑰）與 AI 即時校正
-  checkFirstRunSetup();
+  // 第一次開啟：詢問是否啟用 AI 問答（API 金鑰）與 AI 即時校正（主持人）
+  if (!IS_VIEWER) checkFirstRunSetup();
 })();
 
 // ── 語音辨識模式選擇（第一次開啟的視窗與設定頁共用）──────────
@@ -3254,6 +3424,7 @@ function onFileTranscriptionEnd(d) {
 
 // 重新整理頁面後接著顯示進行中的轉錄
 document.addEventListener('DOMContentLoaded', async () => {
+  if (IS_VIEWER) return;                  // 檔案轉錄是主持人的功能
   const r = await fetch('/api/file-transcription').catch(() => null);
   if (!r || !r.ok) return;
   const d = await r.json();
@@ -3424,6 +3595,29 @@ async function deleteFile(type, name) {
     <div style="font-size:10px;color:var(--text-muted);margin-top:4px">把「系統音訊」（對方）與匯入檔案的段落分成「說話者 1」「說話者 2」…；一小時的錄音約需 2～4 分鐘。錄音期間會暫存對方的語音（一小時約 115 MB），分析完即刪除。同一人出現多個名稱時，改成同一個名字並勾選「同名的全部改」即可合併</div>
   </div>
 
+  <div id="sharingSection" style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
+    <label style="font-size:11px;color:var(--accent);font-weight:600;text-transform:uppercase;letter-spacing:1px">📡 區網共用</label>
+    <div style="display:flex;gap:8px;margin-top:6px;align-items:center">
+      <input type="checkbox" id="shEnabled" style="accent-color:var(--accent);width:16px;height:16px;">
+      <label for="shEnabled" style="font-size:13px;color:var(--text-primary);">讓同一個網路的人用瀏覽器看逐字稿、問 AI 助手</label>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+      <span style="font-size:12px;color:var(--text-secondary);width:84px">檢視者密碼</span>
+      <input type="password" id="shPassword" autocomplete="new-password" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
+    </div>
+    <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+      <span style="font-size:12px;color:var(--text-secondary);width:84px">連接埠</span>
+      <input type="number" id="shPort" min="1024" max="65535" style="width:110px;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-600);color:var(--text-primary);font-size:13px">
+    </div>
+    <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+      <input type="checkbox" id="shShareNew" style="accent-color:var(--accent);width:16px;height:16px;">
+      <label for="shShareNew" style="font-size:13px;color:var(--text-primary);">新錄音預設分享給檢視者（可在「📂 歷史」逐場切換 👥 / 🔒）</label>
+    </div>
+    <button class="btn-primary" style="margin-top:10px" onclick="applySharing()">套用共用設定</button>
+    <div id="shStatus" style="font-size:12px;margin-top:8px"></div>
+    <div style="font-size:10px;color:var(--text-muted);margin-top:4px">檢視者只能看分享的會議（錄音中也能從頭看起）、問 AI 助手、下載匯出的逐字稿；不能錄音、修改或刪除。上傳檔案轉的逐字稿與之前的會議預設不分享。第一次開啟時 Windows 會詢問是否允許連線，請選「私人網路」。網路內傳輸沒有加密，請只在公司、家裡等信任的網路使用；改密碼或關閉共用會讓所有檢視者登出。這一區按「套用共用設定」立即生效，不需要按下方的儲存</div>
+  </div>
+
   <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
     <label style="font-size:11px;color:var(--warning);font-weight:600;text-transform:uppercase;letter-spacing:1px">✂️ 語意切片設定</label>
     <div style="margin-top:6px;display:flex;gap:12px">
@@ -3483,6 +3677,54 @@ function toggleSettings() {
   if (show) loadModalSettings();
 }
 
+// ── 區網共用（主持人）────────────────────
+async function loadSharing() {
+  const r = await fetch('/api/sharing').catch(() => null);
+  if (!r || !r.ok) return;
+  renderSharing(await r.json());
+}
+
+function renderSharing(st) {
+  document.getElementById('shEnabled').checked = !!st.enabled;
+  document.getElementById('shPort').value = st.port || 8765;
+  document.getElementById('shShareNew').checked = st.share_new_meetings !== false;
+  const pw = document.getElementById('shPassword');
+  pw.value = '';
+  pw.placeholder = st.has_password ? '已設定（留空表示不變）' : '至少 8 個字';
+  const box = document.getElementById('shStatus');
+  box.innerHTML = '';
+  if (st.error) { box.style.color = 'var(--danger)'; box.textContent = '⚠️ ' + st.error; return; }
+  if (!st.enabled) { box.style.color = 'var(--text-muted)'; box.textContent = '目前未開啟'; return; }
+  box.style.color = 'var(--success)';
+  const head = document.createElement('div');
+  head.textContent = '🟢 已開啟・目前 ' + (st.viewers || 0) + ' 人登入。請與會者用瀏覽器打開：';
+  box.appendChild(head);
+  (st.urls && st.urls.length ? st.urls : ['（找不到這台電腦的區網位址，請確認已連上網路）']).forEach(u => {
+    const line = document.createElement('div');
+    line.style.cssText = 'font-family:monospace;font-size:13px;color:var(--text-primary);user-select:all';
+    line.textContent = u;
+    box.appendChild(line);
+  });
+}
+
+async function applySharing() {
+  const body = {
+    enabled: document.getElementById('shEnabled').checked,
+    port: parseInt(document.getElementById('shPort').value, 10) || 8765,
+    share_new_meetings: document.getElementById('shShareNew').checked,
+  };
+  const pw = document.getElementById('shPassword').value;
+  if (pw) body.password = pw;          // 後端先存密碼再開啟：第一次可以一起送出
+  const r = await fetch('/api/sharing', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) { toast('❌ ' + (typeof d.detail === 'string' ? d.detail : '共用設定失敗'), 'error'); return; }
+  renderSharing(d);
+  if (!d.enabled) toast('區網共用已關閉', 'success');
+  else toast(d.running ? '📡 區網共用已開啟' : '⚠️ 區網共用沒有啟動：' + (d.error || ''), d.running ? 'success' : 'error');
+}
+
 function onProviderChange() {
   const p = document.getElementById('sLlmProvider').value;
   const fields = document.getElementById('sLlmFields');
@@ -3533,6 +3775,7 @@ async function fetchOpenRouterModels() {
 }
 
 async function loadModalSettings() {
+  loadSharing();
   try {
     const r = await fetch('/api/settings');
     const d = await r.json();

@@ -132,7 +132,7 @@ python -m backend.main
 | `ASR_SETUP_COMPLETED` | `False` | 即時 | 是否已在彈窗中選過語音辨識模式（見 FR-7.5）；舊使用者更新後會被問一次 |
 | `CORRECTION_PROVIDER` / `CORRECTION_MODEL` | `ollama` / `qwen3.5:4b` | 即時 | 目前僅支援 ollama |
 | `DB_URL` | `backend/data/meetings.db` 絕對路徑 | 重啟 | |
-| `API_HOST` / `API_PORT` | `0.0.0.0` / `8000` | 重啟 | 僅 `python -m backend.main` 使用；`app.py` 固定綁 `127.0.0.1`，port 見 §3 |
+| `API_HOST` / `API_PORT` | `127.0.0.1` / `8000` | 重啟 | 僅 `python -m backend.main` 使用；`app.py` 固定綁 `127.0.0.1`，port 見 §3。主持人入口不對外：區網的人一律從區網共用的共用入口進來（FR-10） |
 
 設定可在前端設定面板修改（`PUT /api/settings` 寫回 `.env`；寫入時去除換行與前後空白）。設定面板顯示的值一律取自程式實際使用的設定（`config.Settings`），不另寫預設值。
 
@@ -208,6 +208,13 @@ python -m backend.main
 - FR-8.1 `app.py` 背景啟動後端，15 秒內就緒後開啟 1400×900 原生視窗（最小 1000×600）。
 - FR-8.2 偏好 port 被佔用時自動改用備援 port；只把 MeetingOS 自己的 `/api/status` 回應視為就緒，後端啟動失敗時立即結束。
 
+### FR-10 區網共用（2026-12-12；規格 `.claude/SPEC-2026-12-12-lan-sharing.md`）
+- FR-10.1 主持人在設定開啟「區網共用」並設定共用密碼（至少 8 字，只存 scrypt 雜湊於 `backend/data/sharing.json`）後，另開共用入口（預設 port 8765，綁 0.0.0.0）。從共用入口進來的請求一律是檢視者，不看來源 IP（`backend/api/viewer_gate.py`）。
+- FR-10.2 檢視者需登入（HttpOnly、SameSite=Strict cookie，12 小時）；同一 IP 連續輸錯 5 次鎖 5 分鐘；改密碼、關閉共用、程式重開都會讓所有檢視者登出。
+- FR-10.3 檢視者只能用白名單內的功能：看分享的會議（清單、逐字稿、錄音中的即時逐字稿）、問 AI 助手（檢索範圍只限分享的會議）、下載分享會議的匯出檔（txt / json）。錄音控制、設定、檔案、編輯、刪除、錄音檔與錄影檔等其餘 API 一律 403。
+- FR-10.4 新錄音預設分享（可在設定關閉）；上傳檔案轉的逐字稿與既有的舊會議預設不分享；主持人可在歷史會議逐場切換（👥 / 🔒）。
+- FR-10.5 檢視者畫面隱藏所有控制，標示「👀 檢視模式」；錄音中晚到會先補上從頭的逐字稿再即時更新；手機等窄螢幕以分頁切換逐字稿與 AI 助手。主持人停止時，其他畫面（含主持人的其他分頁）只更新畫面，不再送出停止或匯出。
+
 ---
 
 ## 6. 非功能需求
@@ -216,7 +223,7 @@ python -m backend.main
 | --- | --- | --- | --- |
 | NFR-1 | 隱私 | 原始音訊不離開本機 | ✅ STT 全在本機 |
 | NFR-2 | 隱私 | 逐字稿文字送往外部服務需由使用者明確選擇 | ⚠️ 選擇 openrouter / openai_compatible 後，摘要與問答會把逐字稿內容送到該服務 |
-| NFR-3 | 安全 | 服務僅供本機存取，拒絕其他網站的請求 | ✅ 跨站 HTTP / WebSocket 一律拒絕；`app.py` 綁 127.0.0.1。⚠️ 直接執行 `backend.main` 時依 `API_HOST`（預設 0.0.0.0）對區網開放，且 API 無認證 |
+| NFR-3 | 安全 | 主持人入口僅供本機存取，拒絕其他網站的請求；區網的人只能從需要登入的共用入口進來 | ✅ 跨站 HTTP / WebSocket 一律拒絕；`app.py` 綁 127.0.0.1，`backend.main` 的 `API_HOST` 預設也改為 127.0.0.1（2026-12-12）。區網共用見 FR-10。⚠️ 區網內傳輸未加密（HTTP），外出存取需另做 HTTPS |
 | NFR-4 | 機密 | API Key 與個資不進版控、不出現在前端 | ✅ `.gitignore` 排除 `.env` 與 `backend/data/`；提交前 git hook 與 CI 以 `scripts/dev/check_private_files.py` 檢查檔案、金鑰值與個人 email；前端只拿到遮蔽值 |
 | NFR-5 | 延遲 | 說話後 2 秒內在畫面看到文字（暫定文字） | ✅ breeze-asr-25 即時模擬：落後 1.3 秒（中位數），90% ≤ 2.0 秒（FR-2.5） |
 | NFR-5c | 延遲 / 正確率（Intel 內顯） | 沒有 NVIDIA 顯示卡、有 Intel 內顯時維持 Breeze 的正確率 | ✅ Iris Xe（OpenVINO）：完整課程 95.10%；5 分鐘即時模擬暫定文字落後 4.1 秒、正式文字從開口算中位數 21.8 秒、約佔 1 個 CPU 核心 |

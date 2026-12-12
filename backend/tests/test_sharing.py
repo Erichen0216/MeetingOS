@@ -152,7 +152,7 @@ def test_page_marks_viewer_role_and_login_state(enabled):
     assert c.get("/api/auth/me").json() == {"role": "viewer", "logged_in": False}
     c.post("/api/auth/login", json={"password": PASSWORD})
     assert 'data-logged-in="1"' in c.get("/").text
-    assert "meetingos-role" not in _host().get("/").text            # 主持人入口不標記
+    assert '<meta name="meetingos-role"' not in _host().get("/").text   # 主持人入口不標記
 
 
 def _concrete(path: str) -> str:
