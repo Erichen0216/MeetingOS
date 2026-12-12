@@ -211,6 +211,78 @@ def test_analyze_broadcasts_and_reindexes(enabled, db, monkeypatch):
     assert sorted(reindexed) == sorted([a, b])
 
 
+def _run_analysis(monkeypatch, mid, labels):
+    from backend.api import transcript as transcript_api
+    sent = []
+
+    async def broadcast(data):
+        sent.append(data)
+
+    async def reindex(segs):
+        pass
+    monkeypatch.setattr(transcript_api, "broadcast_transcript", broadcast)
+    monkeypatch.setattr(recording, "reindex_edited_segments", reindex)
+    monkeypatch.setattr(core, "label_pieces", lambda pieces: labels)
+
+    async def run():
+        service.finish(mid, service.LIVE_DEFAULT_NAME)
+        await asyncio.gather(*service._tasks)
+    asyncio.run(run())
+    return sent[-1]
+
+
+def _exported_meeting(db):
+    from datetime import datetime
+    m = Meeting(title="t", platform="local", channel_name="local", status="completed",
+                started_at=datetime(2026, 12, 13, 2, 3, 4))
+    db.add(m)
+    db.commit()
+    return m.id
+
+
+def test_analysis_updates_existing_export(enabled, db, monkeypatch):
+    """停止時自動匯出的檔案在分析完成之前產生：分析改了名稱後自動重新匯出"""
+    from backend.core import export
+    monkeypatch.setattr(export, "TRANSCRIPTS_DIR", enabled / "transcripts")
+    (enabled / "transcripts").mkdir()
+    mid = _exported_meeting(db)
+    a, b = _segment(db, mid, "系統音訊", 1), _segment(db, mid, "系統音訊", 2)
+    out = export.export_transcript(mid)
+    txt = enabled / "transcripts" / out["txt_name"]
+    assert "說話者 1" not in txt.read_text(encoding="utf-8")
+    service.begin(mid)
+    service.add(mid, a, np.ones(RATE, np.float32))
+    service.add(mid, b, np.ones(RATE, np.float32))
+    done = _run_analysis(monkeypatch, mid, {a: 1, b: 2})
+    assert done["state"] == "done" and done["reexported"] is True
+    content = txt.read_text(encoding="utf-8")
+    assert "說話者 1: 第1句" in content and "說話者 2: 第2句" in content
+
+
+def test_analysis_does_not_create_export(enabled, db, monkeypatch):
+    """沒有匯出過的會議：不主動產生匯出檔"""
+    from backend.core import export
+    monkeypatch.setattr(export, "TRANSCRIPTS_DIR", enabled / "transcripts")
+    (enabled / "transcripts").mkdir()
+    mid = _exported_meeting(db)
+    a, b = _segment(db, mid, "系統音訊", 1), _segment(db, mid, "系統音訊", 2)
+    service.begin(mid)
+    service.add(mid, a, np.ones(RATE, np.float32))
+    service.add(mid, b, np.ones(RATE, np.float32))
+    done = _run_analysis(monkeypatch, mid, {a: 1, b: 2})
+    assert done["reexported"] is False
+    assert not list((enabled / "transcripts").iterdir())
+
+
+def test_exports_run_one_at_a_time(monkeypatch):
+    """停止時的匯出與分析後的重新匯出依序執行：最後寫入的一定讀到最新的名稱"""
+    from backend.core import export
+    seen = []
+    monkeypatch.setattr(export, "_export_transcript", lambda mid: seen.append(export._export_lock.locked()))
+    export.export_transcript("x")
+    assert seen == [True]
+
+
 def test_finish_without_begin_does_nothing(enabled):
     async def run():
         service.finish("never-started", service.LIVE_DEFAULT_NAME)

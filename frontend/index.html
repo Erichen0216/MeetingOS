@@ -105,24 +105,7 @@
     -webkit-text-fill-color: transparent;
   }
 
-  .system-status {
-    display: flex; align-items: center; gap: 8px;
-    margin-left: 8px;
-    font-size: 12px; color: var(--text-muted);
-  }
-  .status-indicator { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
-  .status-indicator.running { background: var(--success); box-shadow: 0 0 8px var(--success); animation: pulse-green 2s infinite; }
-  @keyframes pulse-green { 0%,100% { box-shadow: 0 0 6px var(--success); } 50% { box-shadow: 0 0 14px var(--success); } }
 
-  .sys-btn {
-    padding: 5px 14px; border-radius: 8px;
-    font-size: 12px; font-weight: 600; cursor: pointer;
-    border: none; transition: all 0.2s; font-family: inherit;
-  }
-  .sys-btn.start { background: var(--success); color: #0a1a16; }
-  .sys-btn.start:hover { background: #1ff5bc; box-shadow: 0 0 16px rgba(34,211,165,0.4); }
-  .sys-btn.stop { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger); }
-  .sys-btn.stop:hover { background: rgba(248,113,113,0.2); }
 
   /* 主题切換按鈕 */
   .theme-toggle {
@@ -299,52 +282,8 @@
   .seg-editor button:disabled { opacity: 0.5; cursor: default; }
 
   /* Source selector (F5a) */
-  .source-list { display: flex; flex-direction: column; gap: 6px; }
-  .source-row {
-    display: flex; align-items: center; gap: 10px;
-    padding: 6px 8px; border-radius: 8px;
-    background: var(--bg-600); border: 1px solid var(--border);
-    transition: border-color 0.2s;
-  }
-  .source-row.active { border-color: rgba(99,120,255,0.35); }
-  .source-checkbox { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
-  .source-icon { font-size: 14px; }
-  .source-name { font-size: 12px; flex: 1; }
-  .source-actions { display: flex; gap: 4px; }
-  .src-btn {
-    padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border);
-    background: var(--bg-500); color: var(--text-muted);
-    font-size: 10px; cursor: pointer; transition: all 0.15s; font-family: inherit;
-  }
-  .src-btn:hover { border-color: var(--border-hover); color: var(--text-primary); }
 
   /* Region selector (F5b) */
-  .region-list { display: flex; flex-direction: column; gap: 6px; }
-  .region-row {
-    display: flex; align-items: center; gap: 10px;
-    padding: 6px 8px; border-radius: 8px;
-    background: var(--bg-600); border: 1px solid var(--border);
-  }
-  .region-name { font-size: 11px; min-width: 70px; }
-  .region-select {
-    flex: 1; padding: 4px 8px; border-radius: 6px;
-    background: var(--bg-500); border: 1px solid var(--border);
-    color: var(--text-primary); font-size: 11px; font-family: inherit; cursor: pointer;
-  }
-  .region-custom-btn {
-    padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
-    background: var(--bg-500); color: var(--text-muted);
-    font-size: 10px; cursor: pointer; font-family: inherit;
-    transition: all 0.15s;
-  }
-  .region-custom-btn:hover { border-color: var(--accent); color: var(--accent); }
-  .region-presets { display: flex; gap: 4px; flex-wrap: wrap; padding: 6px 0 2px; }
-  .preset-btn {
-    padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border);
-    background: var(--bg-600); color: var(--text-muted);
-    font-size: 10px; cursor: pointer; transition: all 0.15s; font-family: inherit;
-  }
-  .preset-btn:hover { border-color: var(--accent); color: var(--accent); }
 
   /* ── Right Panel (AI) ─────────────── */
   .right-panel {
@@ -586,76 +525,8 @@
   }
   .ws-dot.connected { background: var(--success); }
 
-  /* ── Recording Indicator ─────── */
-  @keyframes blink {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.3; }
-  }
-  .source-row.recording {
-    border-left: 3px solid var(--recording);
-    background: var(--danger-bg);
-  }
-  .rec-indicator {
-    color: var(--recording);
-    font-size: 11px;
-    font-weight: 700;
-    margin-left: 8px;
-    animation: blink 1s infinite;
-  }
 
   /* ── Live Preview Windows ────── */
-  .preview-container {
-    position: fixed;
-    bottom: 180px;
-    right: 20px;
-    z-index: 900;
-    display: flex;
-    flex-direction: column-reverse;
-    gap: 10px;
-    pointer-events: none;
-  }
-  .preview-window {
-    pointer-events: all;
-    width: 280px;
-    background: var(--bg-700);
-    border: 1px solid var(--border-hover);
-    border-radius: 10px;
-    overflow: hidden;
-    box-shadow: 0 8px 32px rgba(0,0,0,0.5);
-    cursor: move;
-    transition: box-shadow 0.2s;
-  }
-  .preview-window:hover {
-    box-shadow: 0 8px 40px rgba(99,120,255,0.3);
-  }
-  .preview-window.dragging {
-    opacity: 0.85;
-    box-shadow: 0 12px 48px rgba(99,120,255,0.4);
-  }
-  .preview-titlebar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 6px 10px;
-    background: var(--bg-600);
-    border-bottom: 1px solid var(--border);
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-secondary);
-    user-select: none;
-  }
-  .preview-titlebar .preview-rec-dot {
-    width: 6px; height: 6px;
-    border-radius: 50%;
-    background: var(--recording);
-    animation: blink 1s infinite;
-    margin-right: 6px;
-    display: inline-block;
-  }
-  .preview-titlebar .preview-title {
-    display: flex;
-    align-items: center;
-  }
   .preview-close {
     background: none; border: none;
     color: var(--text-muted);
@@ -664,12 +535,6 @@
     transition: color 0.2s;
   }
   .preview-close:hover { color: var(--danger); }
-  .preview-video {
-    width: 100%;
-    display: block;
-    background: #000;
-    aspect-ratio: 16/9;
-  }
 
   /* ── Filename Prompt Modal ───── */
   .modal-overlay {
@@ -909,7 +774,6 @@
     body.viewer .rec-controls { flex-wrap: wrap; }
     /* 逐字稿分頁本身就即時更新：不另外開字幕面板（固定在底部，會蓋住 AI 助手的輸入框） */
     body.viewer .subtitle-panel, body.viewer #subtitleBtn { display: none !important; }
-    body.viewer .system-status { display: none; }
     body.viewer .viewer-logout, body.viewer .rec-status { white-space: nowrap; }
   }
   @media (max-width: 760px) {
@@ -925,12 +789,6 @@
 <div class="titlebar">
   <span class="logo">⬡ MeetingOS</span>
 
-  <!-- System Status -->
-  <div class="system-status">
-    <div class="status-indicator running" id="sysIndicator"></div>
-    <span id="sysStatusText" style="font-size:11px">系統執行中</span>
-  </div>
-  <button class="sys-btn start" id="sysBtn" style="display:none;" onclick="toggleSystem()">▶ 啟動系統</button>
   <span class="viewer-only viewer-badge" title="從區網共用連線：只能看分享的會議、問 AI 助手">👀<span class="viewer-badge-label">&nbsp;檢視模式</span></span>
   <button class="viewer-only viewer-logout" onclick="viewerLogout()">登出</button>
   <button class="participants-btn" id="participantsBtn" onclick="showParticipants()" title="目前在會議裡的人">👥<span class="participants-label"> 參與者</span> <span id="participantsCount">1</span></button>
@@ -983,44 +841,6 @@
         </div>
       </div>
 
-      <!-- Source Selector (F5a) -->
-      <div class="panel host-only" id="sourcePanel">
-        <div class="panel-header" onclick="togglePanel('sourcePanel')">
-          <span class="panel-title">🎥 鏡頭/畫面來源 (F5a)</span>
-          <span class="panel-collapse">▾</span>
-        </div>
-        <div class="panel-body">
-          <div class="source-list" id="sourceList">
-            <div style="text-align:center;color:var(--text-muted);font-size:12px;padding:16px">
-              啟動系統並加入語音頻道後，成員會自動顯示
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Region Selector (F5b) -->
-      <div class="panel host-only" id="regionPanel">
-        <div class="panel-header" onclick="togglePanel('regionPanel')">
-          <span class="panel-title">✂️ 錄製範圍 (F5b)</span>
-          <span class="panel-collapse">▾</span>
-        </div>
-        <div class="panel-body">
-          <div class="region-list" id="regionList">
-            <div style="text-align:center;color:var(--text-muted);font-size:12px;padding:16px">
-              選取來源後自動顯示錄製範圍設定
-            </div>
-          </div>
-          <div class="region-presets">
-            <span style="font-size:10px;color:var(--text-muted);width:100%;margin-bottom:2px">快速模板：</span>
-            <button class="preset-btn" onclick="applyAllPreset('full')">全畫面</button>
-            <button class="preset-btn" onclick="applyAllPreset('left_half')">左半</button>
-            <button class="preset-btn" onclick="applyAllPreset('right_half')">右半</button>
-            <button class="preset-btn" onclick="applyAllPreset('top_half')">上半</button>
-            <button class="preset-btn" onclick="applyAllPreset('center_75')">中央 75%</button>
-            <button class="preset-btn" onclick="applyAllPreset('content_area')">內容區</button>
-          </div>
-        </div>
-      </div>
 
     </div>
   </div>
@@ -1080,7 +900,6 @@
 </div>
 
 <!-- Live Preview Container -->
-<div class="preview-container" id="previewContainer"></div>
 
 <!-- File Browser -->
 <div class="file-browser hidden" id="fileBrowser">
@@ -1297,7 +1116,6 @@ async function loadViewerExport(meetingId, download) {
 </script>
 <script>
 // ── System State ───────────────────────────────
-let systemRunning = true;
 let recording = false;
 let paused = false;
 let timerInterval = null;
@@ -1407,12 +1225,6 @@ function handleWSMessage(data) {
       break;
     case 'meeting_resume':
       if (recording) applyPausedUI(false);
-      break;
-    case 'record_control':
-      handleRecordControl(data);
-      break;
-    case 'sources_update':
-      refreshSources();
       break;
     case 'diarization':
       onDiarization(data);
@@ -1608,15 +1420,9 @@ function onMeetingStart(data, restored) {
   if (data.live !== undefined) liveMode = data.live !== false;
   // 自動更新 UI 狀態
   if (!recording) {
-    systemRunning = true;
     recording = true;
     paused = false;
     seconds = 0;
-
-    document.getElementById('sysIndicator').classList.add('running');
-    document.getElementById('sysStatusText').textContent = '系統執行中';
-    document.getElementById('sysBtn').textContent = '■ 停止系統';
-    document.getElementById('sysBtn').className = 'sys-btn stop';
 
     document.getElementById('recDot').classList.add('active');
     document.getElementById('recBtn').style.display = 'none';
@@ -1682,133 +1488,9 @@ function onMeetingStop(data) {
   }
 }
 
-// ── System Toggle ──────────────────────────────
-function toggleSystem() {
-  systemRunning = !systemRunning;
-  const ind = document.getElementById('sysIndicator');
-  const txt = document.getElementById('sysStatusText');
-  const btn = document.getElementById('sysBtn');
-  if (systemRunning) {
-    ind.classList.add('running');
-    txt.textContent = '系統執行中';
-    btn.textContent = '■ 停止系統';
-    btn.className = 'sys-btn stop';
-    toast('✅ MeetingOS 後端已啟動', 'success');
-  } else {
-    ind.classList.remove('running');
-    txt.textContent = '系統已停止';
-    btn.textContent = '▶ 啟動系統';
-    btn.className = 'sys-btn start';
-    if (recording) stopRecord();
-    toast('⛔ MeetingOS 後端已停止');
-  }
-}
-
-// ── 動態來源載入 ────────────────────────
-let selectedSources = new Set();  // 追蹤勾選的來源 ID
-let cachedSources = [];            // 快取完整來源列表
-
-async function refreshSources() {
-  try {
-    const r = await fetch('/api/sources');
-    const d = await r.json();
-
-    // 合併成員 + 螢幕 + 視窗
-    cachedSources = [
-      ...d.members.map(m => ({ ...m, defaultChecked: true })),
-      ...d.screens.map(s => ({ ...s, defaultChecked: false })),
-      ...(d.windows || []).map(w => ({ ...w, defaultChecked: false })),
-    ];
-
-    // 首次載入：預設勾選 webcam 成員
-    if (selectedSources.size === 0) {
-      cachedSources.forEach(s => {
-        if (s.defaultChecked) selectedSources.add(s.id);
-      });
-    }
-
-    // 新成員自動勾選
-    d.members.forEach(m => {
-      if (!cachedSources.some(c => c.id === m.id && !c.defaultChecked)) {
-        selectedSources.add(m.id);
-      }
-    });
-
-    renderSources(d.channel_name);
-  } catch (e) {}
-}
-
-function renderSources(channelName) {
-  const list = document.getElementById('sourceList');
-  const regionList = document.getElementById('regionList');
-
-  if (cachedSources.length === 0) {
-    list.innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:16px">尚未連線到會議<br><span style="font-size:11px">請按左上角「本機錄音」開始</span></div>';
-    regionList.innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:16px">選取來源後自動顯示</div>';
-    return;
-  }
-
-  // 渲染來源清單
-  list.innerHTML = cachedSources.map(s => {
-    const checked = selectedSources.has(s.id);
-    const icon = s.type === 'webcam' ? '👤' : s.type === 'window' ? '🪟' : '🖥';
-    const label = s.name;
-    const res = (s.type !== 'webcam' && s.width) ? ' (' + s.width + '×' + s.height + ')' : '';
-    const extra = s.is_primary ? ' ⭐' : (s.process ? ' <span style="color:var(--text-muted);font-size:10px">' + esc(s.process) + '</span>' : '');
-    return '<div class="source-row' + (checked ? ' active' : '') + '">' +
-      '<input type="checkbox" class="source-checkbox"' + (checked ? ' checked' : '') +
-      ' onchange="onSourceToggle(this, this.dataset.sourceId)" data-source-id="' + esc(s.id) + '">' +
-      '<span class="source-icon">' + icon + '</span>' +
-      '<span class="source-name">' + esc(label) + esc(res) + extra + '</span>' +
-      '<div class="source-actions">' +
-      '<button class="src-btn">縮圖</button>' +
-      '<button class="src-btn" data-name="' + esc(s.name) + '" onclick="showRegionToast(this.dataset.name)">框選</button>' +
-      '</div></div>';
-  }).join('');
-
-  if (channelName) {
-    list.insertAdjacentHTML('beforeend', '<div style="text-align:center;font-size:10px;color:var(--text-muted);padding:4px">📡 ' + esc(channelName) + '</div>');
-  }
-
-  // 渲染錄製範圍（只勾選的來源）
-  const checked = cachedSources.filter(s => selectedSources.has(s.id));
-  if (checked.length > 0) {
-    regionList.innerHTML = checked.map(s =>
-      '<div class="region-row">' +
-      '<span class="region-name">' + esc(s.name) + '</span>' +
-      '<select class="region-select">' +
-      '<option value="full">全畫面</option><option value="left_half">左半</option><option value="right_half">右半</option><option value="center_75">中央 75%</option>' +
-      '</select>' +
-      '<button class="region-custom-btn" data-name="' + esc(s.name) + '" onclick="toast(\'🖱 拖曳框選模式已開啟（\' + this.dataset.name + \'）\')">自訂</button>' +
-      '</div>'
-    ).join('');
-  } else {
-    regionList.innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:16px">請勾選要錄製的來源</div>';
-  }
-}
-
-function onSourceToggle(cb, sourceId) {
-  const row = cb.closest('.source-row');
-  if (cb.checked) {
-    selectedSources.add(sourceId);
-    row.classList.add('active');
-  } else {
-    selectedSources.delete(sourceId);
-    row.classList.remove('active');
-  }
-  // 只更新錄製範圍，不重新 fetch
-  renderSources(null);
-}
-
-// 系統啟動時載入來源
-if (!IS_VIEWER) setTimeout(refreshSources, 2000);
-
 // ── Recording ──────────────────────────────────
 function toggleRecord() {
-  if (!systemRunning) { toast('❌ 請先啟動系統', 'error'); return; }
-  refreshSources(); // 錄音前刷新來源
-
-  // 清除範例資料，進入工作模式
+  // 清除上一場的畫面，進入錄音狀態
   document.getElementById('transcriptArea').innerHTML = '';
   document.getElementById('chatArea').innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">錄製已開始，可以開始提問 🎙</div>';
   const summaryEl = document.querySelector('.summary-area');
@@ -1845,13 +1527,6 @@ async function startLocalRec() {
 }
 
 async function startLocalRecInner() {
-  // 確保系統已啟動
-  if (!systemRunning) {
-    systemRunning = true;
-    document.getElementById('sysIndicator').classList.add('running');
-    document.getElementById('sysStatusText').textContent = '系統執行中';
-  }
-
   // 第一次使用某個語音模型時要下載（大模型約 1.6 GB），開始錄音可能要等幾分鐘
   const loadingHint = setTimeout(
     () => toast('⏳ 語音模型載入中…第一次使用需要下載模型，可能要幾分鐘，請稍候'), 3000);
@@ -2157,7 +1832,8 @@ function onDiarization(data) {
       document.querySelectorAll('.seg[data-id="' + s.id + '"] .seg-speaker').forEach(el => { el.textContent = s.speaker_name; });
       document.querySelectorAll('.sub-line[data-id="' + s.id + '"] .sub-speaker').forEach(el => { el.textContent = s.speaker_name; });
     });
-    toast('👥 已分辨出 ' + data.speakers + ' 位說話者；同一人有多個名稱時，改成同一個名字即可合併', 'success');
+    toast('👥 已分辨出 ' + data.speakers + ' 位說話者' + (data.reexported ? '，匯出檔已更新' : '') +
+          '；同一人有多個名稱時，改成同一個名字即可合併（改完再按「📄 匯出」更新匯出檔）', 'success');
   }
 }
 
@@ -2656,21 +2332,6 @@ function togglePanel(id) {
 }
 
 // ── Region Presets ──────────────────────────────
-function applyAllPreset(preset) {
-  document.querySelectorAll('.region-select').forEach(s => {
-    if ([...s.options].find(o => o.value === preset)) s.value = preset;
-  });
-  toast(`✂️ 所有來源已套用「${preset}」模板`);
-}
-
-function applyPreset(source, preset) {
-  toast(`✂️ ${source} 已套用「${preset}」`);
-}
-
-function showRegionToast(name) {
-  toast(`🖱 請在預覽畫面上拖曳框選「${name}」的錄製範圍`);
-}
-
 // ── Toast ───────────────────────────────────────
 // 插入 innerHTML 的外部資料（逐字稿、說話者、AI 回覆、檔名、視窗標題…）一律先跳脫，
 // 否則內容中的 <img onerror=…> 會被當成程式執行（可藉此改掉 AI 服務網址、竊取金鑰）
@@ -2981,318 +2642,6 @@ function showSetupWizard(s) {
       toast(p === 'extractive' ? '✅ 設定完成，AI 問答維持關閉' : '✅ 設定完成，已啟用 AI 問答', 'success');
     }
   };
-}
-
-// ── Remote Video Recording ───────────────────
-// 偶用 Discord 指令遠端控制本機鏡頭/螢幕錄影
-const activeRecorders = {};  // key: sourceId, value: { recorder, chunks, stream }
-
-function handleRecordControl(data) {
-  const { action, source_type, source_name } = data;
-  console.log(`[RecordControl] ${action} ${source_type} ${source_name}`);
-
-  switch (action) {
-    case 'start':
-      startVideoRecording(source_type, source_name);
-      break;
-    case 'stop':
-      stopVideoRecording(source_type, source_name);
-      break;
-    case 'list':
-      reportAvailableSources();
-      break;
-  }
-}
-
-async function startVideoRecording(sourceType, sourceName) {
-  const sourceId = `${sourceType}_${sourceName}`;
-
-  if (activeRecorders[sourceId]) {
-    toast(`⚠️ ${sourceName} 已在錄製中`);
-    return;
-  }
-
-  try {
-    let stream;
-    if (sourceType === 'camera') {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: 1280, height: 720 },
-        audio: false,
-      });
-    } else if (sourceType === 'screen') {
-      stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { width: 1920, height: 1080 },
-        audio: false,
-      });
-      stream.getVideoTracks()[0].onended = () => {
-        stopVideoRecording(sourceType, sourceName);
-      };
-    }
-
-    const chunks = [];
-    const recorder = new MediaRecorder(stream, {
-      mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-        ? 'video/webm;codecs=vp9'
-        : 'video/webm',
-    });
-
-    recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) chunks.push(e.data);
-    };
-
-    recorder.onstop = () => {
-      const blob = new Blob(chunks, { type: 'video/webm' });
-      const ts = localTimestamp();  // toISOString() 是 UTC，台灣時間會差 8 小時
-      const defaultName = `${sourceName}_${ts}`;
-
-      stream.getTracks().forEach(t => t.stop());
-      delete activeRecorders[sourceId];
-      updateSourceUI(sourceType, sourceName, false);
-      removePreviewWindow(sourceId);
-
-      // 彈出命名視窗 → 上傳到後端
-      promptFilename(defaultName, 'video', blob);
-    };
-
-    recorder.start(1000);
-    activeRecorders[sourceId] = { recorder, chunks, stream };
-
-    const icon = sourceType === 'camera' ? '📷' : '🖥';
-    toast(`${icon} 開始錄製 ${sourceName}`, 'success');
-    updateSourceUI(sourceType, sourceName, true);
-    sendRecordStatus('recording', sourceType, sourceName);
-
-    // 建立即時預覽小視窗
-    createPreviewWindow(sourceId, sourceName, sourceType, stream);
-
-  } catch (err) {
-    console.error('Recording failed:', err);
-    toast(`❌ 錄製失敗：${err.message}`, 'error');
-    sendRecordStatus('error', sourceType, sourceName, '', err.message);
-  }
-}
-
-// ── Preview Window Management ──────────────────
-
-function createPreviewWindow(sourceId, sourceName, sourceType, stream) {
-  const container = document.getElementById('previewContainer');
-  const icon = sourceType === 'camera' ? '📷' : '🖥';
-
-  const win = document.createElement('div');
-  win.className = 'preview-window';
-  win.id = `preview_${sourceId}`;
-  win.innerHTML = `
-    <div class="preview-titlebar">
-      <span class="preview-title">
-        <span class="preview-rec-dot"></span>
-        ${icon} ${esc(sourceName)}
-      </span>
-      <button class="preview-close" data-type="${esc(sourceType)}" data-name="${esc(sourceName)}" onclick="stopVideoRecording(this.dataset.type, this.dataset.name)" title="停止錄製">✕</button>
-    </div>
-    <video class="preview-video" autoplay muted playsinline></video>
-  `;
-
-  container.appendChild(win);
-
-  // 將 stream 連接到 video 元素
-  const video = win.querySelector('video');
-  video.srcObject = stream;
-
-  // 可拖曳功能
-  makeDraggable(win);
-}
-
-function removePreviewWindow(sourceId) {
-  const win = document.getElementById(`preview_${sourceId}`);
-  if (win) {
-    const video = win.querySelector('video');
-    if (video) video.srcObject = null;
-    win.remove();
-  }
-}
-
-function makeDraggable(el) {
-  const titlebar = el.querySelector('.preview-titlebar');
-  let isDragging = false, startX, startY, origX, origY;
-
-  titlebar.addEventListener('mousedown', (e) => {
-    if (e.target.classList.contains('preview-close')) return;
-    isDragging = true;
-    el.classList.add('dragging');
-
-    // 先把元素從 flex 容器抽出來變成 fixed
-    const rect = el.getBoundingClientRect();
-    el.style.position = 'fixed';
-    el.style.left = rect.left + 'px';
-    el.style.top = rect.top + 'px';
-    el.style.margin = '0';
-
-    startX = e.clientX;
-    startY = e.clientY;
-    origX = rect.left;
-    origY = rect.top;
-    e.preventDefault();
-  });
-
-  document.addEventListener('mousemove', (e) => {
-    if (!isDragging) return;
-    el.style.left = (origX + e.clientX - startX) + 'px';
-    el.style.top = (origY + e.clientY - startY) + 'px';
-  });
-
-  document.addEventListener('mouseup', () => {
-    if (!isDragging) return;
-    isDragging = false;
-    el.classList.remove('dragging');
-  });
-}
-
-function stopVideoRecording(sourceType, sourceName) {
-  const sourceId = `${sourceType}_${sourceName}`;
-  const entry = activeRecorders[sourceId];
-
-  if (!entry) {
-    toast(`⚠️ ${sourceName} 目前沒有在錄製`);
-    return;
-  }
-
-  if (entry.recorder.state === 'recording') {
-    entry.recorder.stop();  // 觸發 onstop → 自動存檔
-  }
-}
-
-function reportAvailableSources() {
-  // 從 UI 中讀取目前的來源清單
-  const sources = [];
-  document.querySelectorAll('.source-row').forEach(row => {
-    const name = row.querySelector('.source-name')?.textContent || '';
-    const icon = row.querySelector('.source-icon')?.textContent || '';
-    const type = (icon === '👤') ? 'camera' : 'screen';
-    const checked = row.querySelector('.source-checkbox')?.checked || false;
-    const sourceId = `${type}_${name}`;
-    sources.push({
-      name, type, enabled: checked,
-      recording: !!activeRecorders[sourceId],
-    });
-  });
-
-  // 回報後端
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({
-      type: 'record_status',
-      action: 'source_list',
-      sources,
-    }));
-  }
-  toast(`📋 已回報 ${sources.length} 個來源`);
-}
-
-function sendRecordStatus(status, sourceType, sourceName, filename = '', error = '') {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({
-      type: 'record_status',
-      status, source_type: sourceType,
-      source_name: sourceName,
-      filename, error,
-    }));
-  }
-}
-
-function updateSourceUI(sourceType, sourceName, isRecording) {
-  // 在來源面板中標註錄製狀態
-  document.querySelectorAll('.source-row').forEach(row => {
-    const name = row.querySelector('.source-name')?.textContent || '';
-    if (name.includes(sourceName)) {
-      if (isRecording) {
-        row.classList.add('recording');
-        if (!row.querySelector('.rec-indicator')) {
-          const badge = document.createElement('span');
-          badge.className = 'rec-indicator';
-          badge.textContent = '🔴 REC';
-          badge.style.cssText = 'color:#ff4444;font-size:11px;font-weight:700;margin-left:8px;animation:blink 1s infinite;';
-          row.querySelector('.source-name').after(badge);
-        }
-      } else {
-        row.classList.remove('recording');
-        const badge = row.querySelector('.rec-indicator');
-        if (badge) badge.remove();
-      }
-    }
-  });
-}
-
-// ── Filename Prompt Modal ───────────────────────
-
-function promptFilename(defaultName, fileType, blob) {
-  const ext = fileType === 'video' ? '.webm' : '.wav';
-  const icon = fileType === 'video' ? '🎥' : '🎙';
-
-  const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay';
-  overlay.innerHTML = `
-    <div class="modal-box">
-      <div class="modal-title">${icon} 儲存${fileType === 'video' ? '錄影' : '錄音'}檔案</div>
-      <input class="modal-input" id="filenameInput" type="text"
-             value="${esc(defaultName)}" placeholder="輸入檔案名稱...">
-      <div class="modal-hint">留空則使用時間戳作為檔名（${esc(defaultName)}${ext}）</div>
-      <div class="modal-actions">
-        <button class="modal-btn secondary" id="modalSkip">跳過儲存</button>
-        <button class="modal-btn primary" id="modalSave">💾 儲存</button>
-      </div>
-    </div>
-  `;
-
-  document.body.appendChild(overlay);
-
-  const input = overlay.querySelector('#filenameInput');
-  input.focus();
-  input.select();
-
-  // Enter = 儲存
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') doSave();
-    if (e.key === 'Escape') doSkip();
-  });
-
-  overlay.querySelector('#modalSave').addEventListener('click', doSave);
-  overlay.querySelector('#modalSkip').addEventListener('click', doSkip);
-
-  function doSave() {
-    const name = input.value.trim() || defaultName;
-    overlay.remove();
-    uploadFile(blob, name, fileType);
-  }
-
-  function doSkip() {
-    overlay.remove();
-    toast(`⏭ 已跳過儲存`);
-  }
-}
-
-async function uploadFile(blob, filename, fileType) {
-  const endpoint = fileType === 'video'
-    ? '/api/files/upload/video'
-    : '/api/files/upload/audio';
-
-  const formData = new FormData();
-  const ext = fileType === 'video' ? '.webm' : '.wav';
-  formData.append('file', blob, filename + ext);
-  formData.append('filename', filename);
-
-  toast(`⬆️ 上傳中：${filename}...`);
-
-  try {
-    const res = await fetch(endpoint, { method: 'POST', body: formData });
-    const data = await res.json();
-
-    if (res.ok) {
-      toast(`✅ 已儲存：${data.filename}`, 'success');
-    } else {
-      toast(`❌ 上傳失敗：${data.detail || '未知錯誤'}`, 'error');
-    }
-  } catch (err) {
-    toast(`❌ 上傳失敗：${err.message}`, 'error');
-  }
 }
 
 // ── File Browser ────────────────────────────────

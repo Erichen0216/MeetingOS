@@ -9,6 +9,7 @@
 import json
 import logging
 import re
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -90,11 +91,21 @@ def find_export(meeting) -> Optional[dict]:
     }
 
 
+# 一次只匯出一份：停止錄音時畫面觸發的匯出，與分辨說話者完成後的重新匯出（services/diarization.py）
+# 可能同時進行；依序執行時，最後寫入的一定讀到最新的說話者名稱，不會被讀到舊名稱的那一份蓋掉
+_export_lock = threading.Lock()
+
+
 def export_transcript(meeting_id: str) -> Optional[dict]:
     """
     匯出會議轉錄為 .txt 和 .json。
     回傳 { txt_path, json_path, summary, segment_count }
     """
+    with _export_lock:
+        return _export_transcript(meeting_id)
+
+
+def _export_transcript(meeting_id: str) -> Optional[dict]:
     session = get_session()
     try:
         meeting = session.query(Meeting).filter(Meeting.id == meeting_id).first()

@@ -219,12 +219,39 @@ async def analyze(meeting_id: str, default_name: str) -> None:
         })
         return
     changed, speakers = result
+    reexported = False
     if changed:
         await recording_service.reindex_edited_segments(changed)
+        reexported = await _reexport(meeting_id)
     await transcript_api.broadcast_transcript({
         "type": "diarization", "state": "done", "meeting_id": meeting_id, "speakers": speakers,
-        "segments": [s.to_dict() for s in changed],
+        "segments": [s.to_dict() for s in changed], "reexported": reexported,
     })
+
+
+async def _reexport(meeting_id: str) -> bool:
+    """停止錄音時自動產生的匯出檔，是在分析完成之前產生的（說話者仍是「系統音訊」「我」）：
+    名稱改了就重新匯出。沒有匯出過的會議不主動產生匯出檔。回傳是否重新匯出"""
+    from backend.core import export
+
+    def work() -> bool:
+        session = get_session()
+        try:
+            meeting = session.get(Meeting, meeting_id)
+            if meeting is None or export.find_export(meeting) is None:
+                return False
+        finally:
+            session.close()
+        return export.export_transcript(meeting_id) is not None
+
+    try:
+        done = await asyncio.get_running_loop().run_in_executor(None, work)
+    except Exception:
+        logger.exception("Re-export after speaker diarization failed")
+        return False
+    if done:
+        logger.info("Export updated with diarized speaker names.")
+    return done
 
 
 def _work(meeting_id: str, default_name: str) -> tuple:
