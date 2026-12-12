@@ -431,3 +431,83 @@ def test_stop_hands_slow_backlog_to_background(env, monkeypatch):
     assert sorted(t.rstrip("。") for t, _, _ in _segments(mid)) == sorted(TEXTS)
     env["db"].expire_all()
     assert env["db"].get(Meeting, mid).status == "completed"
+
+
+# ── 與分辨說話者的銜接 ──────────────────────────
+
+@pytest.fixture
+def diar(monkeypatch):
+    """開啟會後分辨說話者；分辨模型以假的結果代替（依語句順序給 說話者 1、2…）"""
+    from backend.core import diarization as core
+    from backend.services import diarization as service
+    monkeypatch.setenv("AUTO_DIARIZATION", "True")
+    monkeypatch.setattr(core, "available", lambda: True)
+    monkeypatch.setattr(service, "_active", set())
+    monkeypatch.setattr(service, "_tasks", set())
+    seen = []
+
+    def label(pieces):
+        seen.append([k for k, _ in pieces])
+        return {k: n + 1 for n, (k, _) in enumerate(pieces)}
+    monkeypatch.setattr(core, "label_pieces", label)
+
+    async def reindex(segs):
+        pass
+    monkeypatch.setattr(recording, "reindex_edited_segments", reindex)
+    return service, seen
+
+
+def _diar_states(events):
+    return [(m["type"], m["state"]) for m in events if m["type"] in ("post_transcription", "diarization")]
+
+
+def test_background_transcription_then_diarization(env, diar):
+    """只錄音模式：背景轉完整場之後才分辨說話者，用的是背景轉出的對方語句；麥克風那一軌維持「我」"""
+    service, seen = diar
+    mid = _meeting(env["db"])
+    assert service.begin(mid)                              # 開始錄音時
+    for i, spk in enumerate(["local_mic", "local_system", "local_system"]):
+        post.append(mid, _item(i, speaker=spk))
+
+    async def run():
+        post.schedule(mid)
+        await _drain()
+        await asyncio.gather(*service._tasks)
+    asyncio.run(run())
+
+    assert [n for _, n, _ in _segments(mid)] == ["我", "說話者 1", "說話者 2"]
+    assert len(seen) == 1 and len(seen[0]) == 2            # 只分析一次，只含對方那一軌
+    assert not service._path(mid).exists()                # 分析完刪除暫存的語音
+    states = _diar_states(env["events"])
+    assert states.index(("post_transcription", "done")) < states.index(("diarization", "running"))
+
+
+def test_restart_transcribes_first_then_diarizes_whole_meeting(env, diar, monkeypatch):
+    """程式在背景轉錄途中被關閉：重開時依 main.py 的啟動順序，先轉完剩下的語句再分辨說話者，
+    重開前已轉好的對方語句也一起分析（不會用一半的內容先分析）"""
+    service, seen = diar
+    mid = _meeting(env["db"])
+    service.begin(mid)
+    s = get_session()                                      # 重開前已轉好的一句（對方）
+    seg = TranscriptSegment(meeting_id=mid, speaker_id="local_system", speaker_name="系統音訊",
+                            text="開場", timestamp=0.0)
+    s.add(seg)
+    s.commit()
+    earlier = seg.id
+    s.close()
+    service.add(mid, earlier, _audio(0))
+    for i in (1, 2):
+        post.append(mid, _item(i, speaker="local_system"))
+    monkeypatch.setattr(service, "_active", set())         # 模擬重新啟動
+
+    async def run():
+        assert post.resume_leftovers() == 1
+        assert service.resume_leftovers() == 0             # 還在背景轉：先不分析
+        assert not service._tasks
+        await _drain()
+        await asyncio.gather(*service._tasks)
+    asyncio.run(run())
+
+    assert [n for _, n, _ in _segments(mid)] == ["說話者 1", "說話者 2", "說話者 3"]
+    assert len(seen) == 1 and seen[0][0] == earlier and len(seen[0]) == 3
+    assert not service._path(mid).exists() and not post.has_spool(mid)

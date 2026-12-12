@@ -2079,6 +2079,26 @@ function stopRecord() {
   })();
 }
 
+// 回放畫面上的提示：會議還在轉成逐字稿（停止錄音後的背景轉錄，或上傳檔案的轉錄）
+function processingNoteHtml(meeting) {
+  if (!meeting || meeting.status !== 'processing') return '';
+  const text = meeting.platform === 'file'
+    ? '⏳ 這個檔案還在轉逐字稿：目前只顯示已轉好的部分，轉完後重新開啟即可看到全部'
+    : '⏳ 還在背景轉成逐字稿：目前只顯示已轉好的部分，其餘會陸續補上';
+  return '<div id="histProcessingNote" data-mid="' + esc(meeting.id) + '" style="color:var(--warning);font-size:10px;margin-top:2px">' + esc(text) + '</div>';
+}
+
+// 回放畫面的「📄 匯出」：會議還在轉時先提醒內容不完整（停止錄音、背景轉完時的自動匯出不經過這裡）
+async function exportFromHistory(meetingId) {
+  try {
+    const r = await fetch('/api/meetings/' + meetingId);
+    const m = r.ok ? await r.json() : null;
+    if (m && m.status === 'processing' &&
+        !confirm('這場會議還在轉成逐字稿，現在匯出只會包含已轉好的部分。\n\n仍要匯出嗎？（全部轉完後可以再按一次「📄 匯出」）')) return;
+  } catch (e) { /* 查不到狀態：照常匯出 */ }
+  autoExportMeeting(meetingId);
+}
+
 async function autoExportMeeting(meetingId) {
   try {
     const r = await fetch('/api/meetings/' + meetingId + '/export', { method: 'POST' });
@@ -2250,6 +2270,11 @@ function onPostTranscription(d) {
       toast('ℹ️ 背景轉逐字稿完成，但沒有辨識到語音，未保留這場會議');
     } else {
       toast('✅ 背景轉逐字稿完成（' + d.segments + ' 段）', 'success');
+      const note = document.getElementById('histProcessingNote');
+      if (note && note.dataset.mid === d.meeting_id) {
+        note.style.color = 'var(--success)';
+        note.textContent = '✅ 已全部轉完（' + d.segments + ' 段）';
+      }
       if (exportWhenTranscribed.delete(d.meeting_id)) autoExportMeeting(d.meeting_id);
     }
   } else if (d.state === 'failed') {
@@ -2335,7 +2360,8 @@ async function loadMeetingHistory(meetingId) {
     const area = document.getElementById('transcriptArea');
     area.innerHTML = '<div style="text-align:center;color:var(--accent);font-size:11px;padding:8px;border-bottom:1px solid var(--border)">📂 回放：' +
       esc(meeting.title || meeting.channel_name || '未命名會議') +
-      '<button data-mid="' + esc(meetingId) + '" onclick="autoExportMeeting(this.dataset.mid)" title="以目前的逐字稿（含編輯過的內容）重新匯出" style="margin-left:8px;background:none;border:1px solid var(--accent);border-radius:6px;color:var(--accent);font-size:10px;padding:1px 6px;cursor:pointer">📄 匯出</button>' +
+      '<button data-mid="' + esc(meetingId) + '" onclick="exportFromHistory(this.dataset.mid)" title="以目前的逐字稿（含編輯過的內容）重新匯出" style="margin-left:8px;background:none;border:1px solid var(--accent);border-radius:6px;color:var(--accent);font-size:10px;padding:1px 6px;cursor:pointer">📄 匯出</button>' +
+      processingNoteHtml(meeting) +
       '<div style="color:var(--text-muted);font-size:10px;margin-top:2px">滑過段落按 ✏️ 或雙擊文字可以修改</div></div>';
 
     td.segments.forEach(seg => {
@@ -2408,12 +2434,15 @@ async function renderHistoryList() {
       const title = m.title || m.channel_name || '未命名會議';
       const date = m.started_at ? new Date(m.started_at).toLocaleString('zh-TW') : '未知時間';
       const segs = Number(m.segment_count) || 0;
+      const processing = m.status === 'processing';
       const btn = 'background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-muted);font-size:11px;cursor:pointer;padding:2px 6px;margin-left:4px';
       return '<div data-id="' + esc(m.id) + '" onclick="loadMeetingHistory(this.dataset.id);document.getElementById(\'historyPanel\').remove()" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-bottom:6px;cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor=\'var(--accent)\';this.style.background=\'var(--bg-600)\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.background=\'\'">' +
         '<div style="display:flex;align-items:center"><div class="hist-title" style="flex:1;font-size:13px;color:var(--text-primary);font-weight:500">' + esc(title) + '</div>' +
+        // 標示放在 .hist-title 外面：改名、刪除時讀取的名稱不會帶到這幾個字
+        (processing ? '<span class="hist-processing" title="還在轉成逐字稿" style="margin-left:6px;font-size:10px;color:var(--warning);border:1px solid currentColor;border-radius:6px;padding:0 5px;white-space:nowrap">⏳ 轉錄中</span>' : '') +
         '<button title="改名" style="' + btn + '" onclick="event.stopPropagation();renameMeeting(this.closest(\'[data-id]\').dataset.id)">✏️</button>' +
         '<button title="刪除" style="' + btn + '" onclick="event.stopPropagation();deleteMeeting(this.closest(\'[data-id]\').dataset.id)">🗑</button></div>' +
-        '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">' + date + ' · ' + segs + ' 段逐字稿</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">' + date + ' · ' + (processing ? '已轉好 ' + segs + ' 段' : segs + ' 段逐字稿') + '</div>' +
         '</div>';
     }).join('') + (d.total > d.meetings.length
       ? '<div style="text-align:center;font-size:11px;padding:6px">只顯示最近 ' + d.meetings.length + ' 場（共 ' + Number(d.total) + ' 場）</div>'

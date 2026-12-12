@@ -40,6 +40,7 @@ jobs:
           - log-sanitizer
           - security
           - api
+          - core
 
     steps:
       - uses: actions/checkout@v4
@@ -73,6 +74,10 @@ jobs:
               ;;
             api)
               pytest backend/tests/test_settings_api.py backend/tests/test_chat_api.py backend/tests/test_recording_recovery.py backend/tests/test_transcript_edit.py backend/tests/test_file_transcription.py backend/tests/test_post_transcription.py -v --tb=short --cov=backend.api --cov-report=html
+              ;;
+            core)
+              # 會後分辨說話者、語音辨識模式、時間格式；test_ci_matrix 檢查每個測試檔都有列在這個步驟
+              pytest backend/tests/test_diarization.py backend/tests/test_asr_presets.py backend/tests/test_timeutil.py backend/tests/test_ci_matrix.py -v --tb=short --cov=backend.core.diarization --cov=backend.services.diarization --cov=backend.core.asr_presets --cov=backend.core.timeutil --cov-report=html
               ;;
           esac
 
