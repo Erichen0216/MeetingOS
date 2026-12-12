@@ -33,6 +33,7 @@ audio_pipeline: AudioPipeline = None
 local_audio: LocalAudioCapture = None
 current_meeting_id: str = None
 SYSTEM_SPEAKER_ID = "local_system"   # on_local_audio_chunk：f"local_{track}"
+MIC_SPEAKER_ID = "local_mic"
 
 
 # ── 回調函數 ──────────────────────────
@@ -77,9 +78,14 @@ async def save_transcript(meeting_id: str, result: TranscriptResult, after_meeti
     finally:
         session.close()
 
-    # 對方那一軌的語句暫存起來，停止錄音後分辨說話者（麥克風那一軌就是「我」）
-    if result.speaker_id == SYSTEM_SPEAKER_ID and result.audio is not None:
-        diarization_service.add(meeting_id, seg_id, result.audio)
+    # 對方那一軌的語句暫存起來，停止錄音後分辨說話者。麥克風那一軌平常就是「我」；
+    # 會議室模式（多人共用麥克風）才也暫存（services/diarization.py 依設定決定是否寫入）
+    if result.audio is not None:
+        if result.speaker_id == SYSTEM_SPEAKER_ID:
+            diarization_service.add(meeting_id, seg_id, result.audio)
+        elif result.speaker_id == MIC_SPEAKER_ID:
+            diarization_service.add(meeting_id, seg_id, result.audio, track=diarization_service.MIC,
+                                    name=result.speaker_name)
 
     # WebSocket 廣播
     await transcript_api.broadcast_transcript({

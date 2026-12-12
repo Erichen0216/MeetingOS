@@ -43,6 +43,7 @@ def test_fresh_install_defaults(isolated):
     assert d["llm_api_key"] == "" and d["llm_api_key_set"] is False
     assert d["enable_correction"] is False
     assert d["auto_diarization"] is True
+    assert d["room_diarization"] is False           # 會議室模式預設關（麥克風＝我）
     assert d["live_transcription"] is True          # 即時字幕預設開啟
     assert d["setup_completed"] is False
 
@@ -53,6 +54,14 @@ def test_auto_diarization_can_be_turned_off(isolated):
     assert client.get("/api/settings").json()["auto_diarization"] is False
     assert "AUTO_DIARIZATION=False" in env_file.read_text(encoding="utf-8").splitlines()
     assert config.load_settings().auto_diarization is False
+
+
+def test_room_diarization_can_be_turned_on(isolated):
+    client, env_file = isolated
+    client.put("/api/settings", json={"room_diarization": True})
+    assert client.get("/api/settings").json()["room_diarization"] is True
+    assert "ROOM_DIARIZATION=True" in env_file.read_text(encoding="utf-8").splitlines()
+    assert config.load_settings().room_diarization is True
 
 
 def test_live_transcription_can_be_turned_off(isolated):

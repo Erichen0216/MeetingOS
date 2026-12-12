@@ -65,6 +65,8 @@ def enabled(monkeypatch, tmp_path):
     monkeypatch.setenv("AUTO_DIARIZATION", "True")
     monkeypatch.setattr(core, "available", lambda: True)
     monkeypatch.setattr(service, "_active", set())
+    monkeypatch.setattr(service, "_room", set())
+    monkeypatch.delenv("ROOM_DIARIZATION", raising=False)
     return tmp_path
 
 
@@ -267,6 +269,108 @@ def test_on_transcript_keeps_only_system_track(enabled, db, monkeypatch):
     db.expire_all()
     system_id = db.query(TranscriptSegment).filter_by(meeting_id=mid, speaker_id="local_system").one().id
     assert [k for k, _ in pieces] == [system_id]
+
+
+# ── 會議室模式（多人共用麥克風）──────────────────────────
+
+def _feed(monkeypatch, mid, items):
+    """以即時錄音的流程存入段落：items = [(speaker_id, 名稱, 秒)]，回傳段落 ID"""
+    from backend.api import transcript as transcript_api
+
+    async def broadcast(data):
+        pass
+    monkeypatch.setattr(transcript_api, "broadcast_transcript", broadcast)
+    monkeypatch.setattr(recording, "current_meeting_id", mid)
+    monkeypatch.setattr(recording, "_index_segment_async", lambda seg: asyncio.sleep(0))
+    monkeypatch.setenv("ENABLE_CORRECTION", "False")
+
+    async def run():
+        for sid, name, ts in items:
+            await recording.on_transcript(TranscriptResult(
+                speaker_id=sid, speaker_name=name, text="你好", timestamp=ts, confidence=0.0, language="zh",
+                inference_ms=1.0, audio=np.full(RATE, 0.1, np.float32)))
+        await asyncio.sleep(0)
+    asyncio.run(run())
+    s = get_session()
+    try:
+        return [x.id for x in s.query(TranscriptSegment).filter_by(meeting_id=mid).order_by(TranscriptSegment.timestamp)]
+    finally:
+        s.close()
+
+
+def test_room_mode_keeps_microphone_track_separately(enabled, db, monkeypatch):
+    monkeypatch.setenv("ROOM_DIARIZATION", "True")
+    mid = _meeting(db, status="recording")
+    assert service.begin(mid)
+    sys_id, mic_id = _feed(monkeypatch, mid, [("local_system", "系統音訊", 1.0), ("local_mic", "主持人", 2.0)])
+    assert [k for k, _ in service._read(service._path(mid))] == [sys_id]
+    assert [k for k, _ in service._read(service._path(mid, service.MIC))] == [mic_id]
+    assert "主持人" in service._name_path(mid).read_text(encoding="utf-8")
+
+
+def test_room_mode_off_by_default(enabled, db, monkeypatch):
+    assert config.Settings().room_diarization is False
+    mid = _meeting(db, status="recording")
+    service.begin(mid)
+    _feed(monkeypatch, mid, [("local_mic", "我", 1.0)])
+    assert not service._path(mid, service.MIC).exists()      # 麥克風＝我：不保留現場的語音
+
+
+def test_room_mode_labels_onsite_and_remote_separately(enabled, db, monkeypatch):
+    monkeypatch.setenv("ROOM_DIARIZATION", "True")
+    mid = _meeting(db, status="recording")
+    service.begin(mid)
+    ids = _feed(monkeypatch, mid, [("local_mic", "我", 1.0), ("local_system", "系統音訊", 2.0),
+                                   ("local_mic", "我", 3.0), ("local_mic", "我", 4.0),
+                                   ("local_system", "系統音訊", 5.0)])
+    _db = get_session()
+    _db.query(TranscriptSegment).filter_by(id=ids[3]).update({"speaker_name": "陳主席"})   # 使用者已改過
+    _db.commit()
+    _db.close()
+    fake = {ids[0]: 1, ids[2]: 2, ids[3]: 2, ids[1]: 1, ids[4]: 2}
+    monkeypatch.setattr(core, "label_pieces", lambda pieces: {k: fake[k] for k, _ in pieces})
+    changed, speakers = service._work(mid, service.LIVE_DEFAULT_NAME)
+    assert speakers == 4
+    assert _names(db, mid) == ["現場 1", "說話者 1", "現場 2", "陳主席", "說話者 2"]
+    assert [s.id for s in changed] == [ids[0], ids[1], ids[2], ids[4]]       # 依時間排序
+    assert not list((enabled / "data" / "speech_tmp").glob(mid + "*"))      # 暫存與名稱檔都刪除
+
+
+def test_room_mode_single_onsite_speaker_keeps_name(enabled, db, monkeypatch):
+    monkeypatch.setenv("ROOM_DIARIZATION", "True")
+    mid = _meeting(db, status="recording")
+    service.begin(mid)
+    ids = _feed(monkeypatch, mid, [("local_mic", "我", 1.0), ("local_mic", "我", 2.0)])
+    monkeypatch.setattr(core, "label_pieces", lambda pieces: {k: 1 for k, _ in pieces})
+    service._work(mid, service.LIVE_DEFAULT_NAME)
+    assert _names(db, mid) == ["我", "我"]
+    assert ids
+
+
+def test_room_mode_discard_and_resume(enabled, db, monkeypatch):
+    monkeypatch.setenv("ROOM_DIARIZATION", "True")
+    gone = _meeting(db, status="recording")
+    service.begin(gone)
+    _feed(monkeypatch, gone, [("local_mic", "我", 1.0)])
+    service.discard(gone)
+    assert not list((enabled / "data" / "speech_tmp").glob(gone + "*"))
+
+    mid = _meeting(db, status="recording")
+    service.begin(mid)
+    _feed(monkeypatch, mid, [("local_mic", "我", 1.0), ("local_system", "系統音訊", 2.0)])
+    db.query(Meeting).filter_by(id=mid).update({"status": "completed"})
+    db.commit()
+    monkeypatch.setattr(service, "_active", set())          # 模擬重新啟動
+    calls = []
+    monkeypatch.setattr(service, "finish", lambda m, name: calls.append(m))
+    assert service.resume_leftovers() == 1                  # 兩個暫存檔、同一場只排一次
+    assert calls == [mid]
+    assert service._path(mid, service.MIC).exists()
+
+    monkeypatch.setenv("ROOM_DIARIZATION", "False")         # 重新啟動前關閉會議室模式：不保留現場的語音
+    calls.clear()
+    assert service.resume_leftovers() == 1
+    assert not service._path(mid, service.MIC).exists() and service._path(mid).exists()
 
 
 # ── 設定 ──────────────────────────

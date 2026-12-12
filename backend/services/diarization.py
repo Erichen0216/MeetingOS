@@ -2,7 +2,10 @@
 會後自動分辨說話者 — 暫存語句、排程分析、寫回逐字稿
 
 - 即時錄音：系統音訊那一軌（對方）轉成逐字稿的每一句，暫存到 backend/data/speech_tmp/<會議 ID>.pcm
-  （16 kHz int16；一小時約 115 MB）。麥克風那一軌就是「我」，不需要分辨
+  （16 kHz int16；一小時約 115 MB）。麥克風那一軌平常就是「我」，不需要分辨
+- 會議室模式（設定 room_diarization，2026-12-13）：麥克風是會議室多人共用時，麥克風那一軌也暫存到
+  <會議 ID>.mic.pcm，分析後改成「現場 1」「現場 2」…（與線上對方的「說話者 N」分開）。
+  麥克風那一軌原本的名稱（設定「你的名稱」，例如「我」）存在 <會議 ID>.mic.json，只改仍是這個名稱的段落
 - 匯入檔案：每一句同樣暫存
 - 錄音停止 / 檔案轉完後在背景分析（一次一場），把「系統音訊」「說話者」改成「說話者 1」「說話者 2」…；
   使用者已經改過名字的段落不覆蓋。分析完刪除暫存檔
@@ -12,6 +15,7 @@
 """
 
 import asyncio
+import json
 import logging
 import re
 import struct
@@ -33,8 +37,11 @@ _ID_RE = re.compile(r"^[0-9a-fA-F-]{1,64}$")
 LIVE_DEFAULT_NAME = "系統音訊"     # local_audio.py 的系統音訊說話者名稱
 FILE_DEFAULT_NAME = "說話者"       # file_transcription.SPEAKER_NAME
 LABEL = "說話者 {}"
+ROOM_LABEL = "現場 {}"             # 會議室模式：麥克風那一軌（現場的人）
+MIC = "mic"
 
 _active: set = set()               # 正在暫存語句的會議（受 _lock 保護）
+_room: set = set()                 # 其中也暫存麥克風那一軌的會議（會議室模式）
 _lock = threading.Lock()
 _job_lock = threading.Lock()       # 一次只分析一場（分析很吃 CPU）
 _tasks: set = set()                # 進行中的分析 task（保留參考，避免被回收）
@@ -45,10 +52,15 @@ def store_dir() -> Path:
     return config.BACKEND_ROOT / "data" / "speech_tmp"
 
 
-def _path(meeting_id: str) -> Path:
+def _path(meeting_id: str, track: str = "") -> Path:
     if not _ID_RE.match(meeting_id or ""):
         raise ValueError("invalid meeting id")
-    return store_dir() / f"{meeting_id}.pcm"
+    return store_dir() / (f"{meeting_id}.mic.pcm" if track == MIC else f"{meeting_id}.pcm")
+
+
+def _name_path(meeting_id: str) -> Path:
+    """會議室模式：麥克風那一軌原本的說話者名稱"""
+    return _path(meeting_id, MIC).with_suffix(".json")
 
 
 # ── 暫存語句 ──────────────────────────
@@ -60,20 +72,26 @@ def begin(meeting_id: str) -> bool:
     if not diarization.available():
         logger.warning("sherpa-onnx is not installed; speaker diarization is disabled.")
         return False
+    room = load_settings().room_diarization
     with _lock:
         _active.add(meeting_id)
+        if room:
+            _room.add(meeting_id)
     return True
 
 
-def add(meeting_id: str, segment_id: int, audio: np.ndarray) -> None:
-    """暫存一句（段落已寫入資料庫）。失敗只記錄，不影響轉錄"""
+def add(meeting_id: str, segment_id: int, audio: np.ndarray, track: str = "", name: str = "") -> None:
+    """暫存一句（段落已寫入資料庫）。track=MIC：麥克風那一軌，只在會議室模式暫存；name 是這句原本的說話者名稱。
+    失敗只記錄，不影響轉錄"""
     with _lock:
-        if meeting_id not in _active:
+        if meeting_id not in _active or (track == MIC and meeting_id not in _room):
             return
         try:
             pcm = (np.clip(np.asarray(audio, dtype=np.float32), -1.0, 1.0) * 32767).astype("<i2")
             store_dir().mkdir(parents=True, exist_ok=True)
-            with open(_path(meeting_id), "ab") as f:
+            if track == MIC and not _name_path(meeting_id).exists():
+                _name_path(meeting_id).write_text(json.dumps({"name": name}, ensure_ascii=False), encoding="utf-8")
+            with open(_path(meeting_id, track), "ab") as f:
                 f.write(_HEADER.pack(int(segment_id), len(pcm)))
                 f.write(pcm.tobytes())
         except Exception as e:
@@ -84,10 +102,12 @@ def discard(meeting_id: str) -> None:
     """不分析了（會議被刪除、沒有任何段落）：刪除暫存檔"""
     with _lock:
         _active.discard(meeting_id)
+        _room.discard(meeting_id)
         if not _ID_RE.match(meeting_id or ""):
             return
         try:
-            _path(meeting_id).unlink(missing_ok=True)
+            for p in (_path(meeting_id), _path(meeting_id, MIC), _name_path(meeting_id)):
+                p.unlink(missing_ok=True)
         except Exception as e:
             logger.warning(f"Failed to delete kept speech: {type(e).__name__}")
 
@@ -113,6 +133,7 @@ def finish(meeting_id: str, default_name: str) -> None:
     with _lock:
         was_active = meeting_id in _active
         _active.discard(meeting_id)
+        _room.discard(meeting_id)
     if not was_active:
         return
     task = asyncio.get_running_loop().create_task(analyze(meeting_id, default_name))
@@ -125,22 +146,28 @@ def resume_leftovers() -> int:
     folder = store_dir()
     if not folder.exists():
         return 0
-    enabled = load_settings().auto_diarization and diarization.available()
+    s = load_settings()
+    enabled = s.auto_diarization and diarization.available()
     count = 0
     from backend.services import post_transcription
-    for path in folder.glob("*.pcm"):
-        meeting_id = path.stem
+    # <ID>.pcm（系統音訊 / 檔案）與 <ID>.mic.pcm（會議室模式的麥克風）：同一場只排一次
+    for meeting_id in sorted({p.name.split(".", 1)[0] for p in folder.glob("*.pcm")}):
+        if not _ID_RE.match(meeting_id):
+            continue
         if post_transcription.is_pending(meeting_id):
             continue                            # 還在背景轉逐字稿：轉完時才分析（post_transcription._process）
         session = get_session()
         try:
-            meeting = session.get(Meeting, meeting_id) if _ID_RE.match(meeting_id) else None
+            meeting = session.get(Meeting, meeting_id)
             platform = meeting.platform if meeting and meeting.status == "completed" else None
         finally:
             session.close()
-        if platform is None or not enabled:     # 會議已刪除，或已關閉這項功能：不保留對方的語音
-            path.unlink(missing_ok=True)
+        if platform is None or not enabled:     # 會議已刪除，或已關閉這項功能：不保留任何人的語音
+            discard(meeting_id)
             continue
+        if not s.room_diarization:              # 已關閉會議室模式：不保留現場的語音
+            for p in (_path(meeting_id, MIC), _name_path(meeting_id)):
+                p.unlink(missing_ok=True)
         with _lock:
             _active.add(meeting_id)
         finish(meeting_id, FILE_DEFAULT_NAME if platform == "file" else LIVE_DEFAULT_NAME)
@@ -201,34 +228,52 @@ async def analyze(meeting_id: str, default_name: str) -> None:
 
 
 def _work(meeting_id: str, default_name: str) -> tuple:
-    """（背景執行緒）分析並寫回。回傳 (改了名字的段落, 分出的說話者數)"""
+    """（背景執行緒）分析並寫回。回傳 (改了名字的段落, 分出的說話者數)
+    兩軌分開分析：系統音訊 / 檔案 → 說話者 N；會議室模式的麥克風 → 現場 N"""
     with _job_lock:
-        path = _path(meeting_id)
+        changed, speakers = [], 0
+        mic_name = None
         try:
-            if not path.exists():
-                return [], 0
-            pieces = _read(path)
-            labels = diarization.label_pieces(pieces) if pieces else None
-            speakers = len(set(labels.values())) if labels else 0
-            logger.info(f"Speaker diarization: {len(pieces)} segments, {speakers} speaker(s)")
-            if speakers < 2:
-                return [], speakers      # 只有一位（或太短無法分析）：維持原本的名稱
-            return _apply(meeting_id, default_name, labels), speakers
-        finally:
-            path.unlink(missing_ok=True)
+            mic_name = json.loads(_name_path(meeting_id).read_text(encoding="utf-8")).get("name")
+        except Exception:
+            pass
+        for track, name, label in (("", default_name, LABEL), (MIC, mic_name, ROOM_LABEL)):
+            c, n = _work_track(meeting_id, track, name, label)
+            changed += c
+            speakers += n
+        _name_path(meeting_id).unlink(missing_ok=True)
+        changed.sort(key=lambda s: s.timestamp)
+        return changed, speakers
 
 
-def _apply(meeting_id: str, default_name: str, labels: dict) -> list:
+def _work_track(meeting_id: str, track: str, default_name, label: str) -> tuple:
+    path = _path(meeting_id, track)
+    try:
+        if not path.exists():
+            return [], 0
+        pieces = _read(path)
+        labels = diarization.label_pieces(pieces) if pieces else None
+        speakers = len(set(labels.values())) if labels else 0
+        logger.info(f"Speaker diarization ({'room microphone' if track == MIC else 'remote/file'}): "
+                    f"{len(pieces)} segments, {speakers} speaker(s)")
+        if speakers < 2 or default_name is None:
+            return [], speakers          # 只有一位（或太短無法分析）：維持原本的名稱
+        return _apply(meeting_id, default_name, labels, label), speakers
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def _apply(meeting_id: str, default_name: str, labels: dict, label: str = LABEL) -> list:
     """寫回說話者名稱：只改仍是預設名稱的段落（使用者已改過的不覆蓋）"""
     session = get_session()
     try:
         changed_ids = []
-        for seg_id, label in labels.items():
+        for seg_id, n in labels.items():
             # 判斷與寫入在同一句 UPDATE：先讀再寫時，使用者剛好在兩者之間改的名字會被蓋掉
             n = (session.query(TranscriptSegment)
                  .filter(TranscriptSegment.id == seg_id, TranscriptSegment.meeting_id == meeting_id,
                          TranscriptSegment.speaker_name == default_name)
-                 .update({TranscriptSegment.speaker_name: LABEL.format(label)}, synchronize_session=False))
+                 .update({TranscriptSegment.speaker_name: label.format(n)}, synchronize_session=False))
             if n:
                 changed_ids.append(seg_id)
         session.commit()

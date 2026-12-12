@@ -77,6 +77,10 @@ class Settings:
     auto_diarization: bool = field(
         default_factory=lambda: _env("AUTO_DIARIZATION", "True").lower() in ["true", "1", "yes"]
     )
+    # 麥克風是會議室多人共用：麥克風那一軌也分辨說話者（「現場 1」「現場 2」…）。預設關（麥克風＝我）
+    room_diarization: bool = field(
+        default_factory=lambda: _env("ROOM_DIARIZATION", "False").lower() in ["true", "1", "yes"]
+    )
 
     # 即時字幕：錄音中邊錄邊轉逐字稿。關閉時開會期間只錄音，停止後才在背景轉
     # （services/post_transcription.py；給跑不動即時轉錄的電腦用）

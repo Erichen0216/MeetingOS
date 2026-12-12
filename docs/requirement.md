@@ -223,6 +223,11 @@ python -m backend.main
 - FR-11.5 臨時網址不支援 SSE：從臨時網址進來的檢視者，AI 助手改為整段回覆。
 - FR-11.6 找不到 cloudflared 時可一鍵下載（GitHub 官方 release，與 GitHub API 公布的 SHA256 比對，不符即刪除）。
 
+### FR-12 會後自動分辨說話者（`backend/services/diarization.py`、`backend/core/diarization.py`）
+- FR-12.1 設定「自動分辨說話者」（`AUTO_DIARIZATION`，預設開）：錄音停止、檔案轉完後在背景分析，系統音訊（線上的對方）與匯入檔案的段落改成「說話者 1」「說話者 2」…；使用者已改過名稱的段落不覆蓋；只分出一位時維持原名稱。語句暫存於 `backend/data/speech_tmp/`，分析完刪除。
+- FR-12.2 會議室模式（`ROOM_DIARIZATION`，預設關；2026-12-13）：麥克風是實體會議室多人共用時開啟，麥克風那一軌也分析，段落改成「現場 1」「現場 2」…，與線上對方的「說話者 N」分開。只改仍是錄音當時「你的名稱」的段落。
+- FR-12.3 程式在分析完成前被關閉：下次啟動接著分析；會議已刪除或已關閉功能時刪除暫存（關閉會議室模式時只刪現場的暫存）。
+
 ---
 
 ## 6. 非功能需求
@@ -284,6 +289,6 @@ python -m backend.main
 ### 7.2 規劃中（見 design-blueprint.md）
 - 資料加密（SQLCipher、欄位加密、向量庫加密）
 - Discord / LINE / Google Meet 平台整合（`backend/integrations/` 目前只有介面）。畫面上原本的 LINE、Google Classroom、部署模式切換是沒有後端的假介面，2026-12-12 已移除（理由與找回方式見 `.claude/DECISION-2026-12-12-remove-mock-ui.md`）
-- 說話者辨識（目前僅以「麥克風 = 自己、系統音訊 = 其他人」區分）
-- 多用戶與認證、LAN / Cloud 部署模式（下一步：區網共用，主持人錄音、其他人以瀏覽器檢視逐字稿並問 AI 助手）
+- 說話者辨識：會後自動分辨已實作（FR-12）；即時（錄音中）分辨尚未規劃
+- 個人帳號（目前檢視者共用一組密碼，見 FR-10、FR-11）
 - 對應 CI 中的 encryption / rag / session / api / discord 測試群組

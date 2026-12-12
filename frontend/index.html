@@ -3606,6 +3606,11 @@ async function deleteFile(type, name) {
       <input type="checkbox" id="sAutoDiarization" style="accent-color:var(--accent);width:16px;height:16px;">
       <label for="sAutoDiarization" style="font-size:13px;color:var(--text-primary);">錄音停止、檔案轉完後自動分辨說話者</label>
     </div>
+    <div style="display:flex;gap:8px;margin-top:6px;align-items:center">
+      <input type="checkbox" id="sRoomDiarization" style="accent-color:var(--accent);width:16px;height:16px;">
+      <label for="sRoomDiarization" style="font-size:13px;color:var(--text-primary);">會議室模式：麥克風是多人共用的（也分辨現場的說話者）</label>
+    </div>
+    <div style="font-size:10px;color:var(--text-muted);margin-top:4px">實體會議大家對著同一支麥克風說話時開啟：麥克風的段落會改成「現場 1」「現場 2」…，線上的對方仍是「說話者 1」…。只有一個人說話時維持你的名稱。錄音期間會多暫存現場的語音（一小時約 115 MB），分析完即刪除</div>
     <div style="font-size:10px;color:var(--text-muted);margin-top:4px">把「系統音訊」（對方）與匯入檔案的段落分成「說話者 1」「說話者 2」…；一小時的錄音約需 2～4 分鐘。錄音期間會暫存對方的語音（一小時約 115 MB），分析完即刪除。同一人出現多個名稱時，改成同一個名字並勾選「同名的全部改」即可合併</div>
   </div>
 
@@ -3949,6 +3954,7 @@ async function loadModalSettings() {
     document.getElementById('sMaxChunkSec').value = d.max_chunk_duration_sec || 20.0;
     document.getElementById('sEnableCorrection').checked = d.enable_correction !== false;
     document.getElementById('sAutoDiarization').checked = d.auto_diarization !== false;
+    document.getElementById('sRoomDiarization').checked = d.room_diarization === true;
     document.getElementById('sLiveTranscription').checked = d.live_transcription !== false;
     document.getElementById('sCorrectionModel').value = d.correction_model || 'qwen3.5:4b';
     onProviderChange();
@@ -4044,6 +4050,7 @@ async function saveModalSettings() {
     max_chunk_duration_sec: parseFloat(document.getElementById('sMaxChunkSec').value),
     enable_correction: document.getElementById('sEnableCorrection').checked,
     auto_diarization: document.getElementById('sAutoDiarization').checked,
+    room_diarization: document.getElementById('sRoomDiarization').checked,
     live_transcription: document.getElementById('sLiveTranscription').checked,
     correction_model: document.getElementById('sCorrectionModel').value,
     mic_device_index: parseInt(document.getElementById('sMicDev').value),
