@@ -249,7 +249,7 @@
   .seg-speaker { font-size: 11px; font-weight: 700; color: var(--accent2); min-width: 52px; }
   .seg-text { font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
   /* 暫定文字（還在說的這一句；說完後由正式文字取代） */
-  .seg.partial .seg-text, .sub-line.partial .sub-text { opacity: 0.6; font-style: italic; }
+  .seg.partial .seg-text { opacity: 0.6; font-style: italic; }
   /* 檔案轉逐字稿的進度列 */
   #ftBar, #ptBar {
     position: fixed; left: 16px; bottom: 16px; z-index: 9600; max-width: 460px;   /* 高於「📁 檔案管理」（9500），低於設定視窗與提示訊息 */
@@ -391,112 +391,28 @@
   .toast.error { border-color: rgba(248,113,113,0.4); }
   @keyframes slideIn { from { opacity:0; transform:translateX(20px) } to { opacity:1; transform:translateX(0) } }
 
-  /* ── Live Subtitle Panel ──────────── */
-  .subtitle-panel {
-    position: fixed;
-    bottom: 0; left: 0; right: 0;
-    height: 160px;
-    background: linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.85) 30%, rgba(0,0,0,0.95) 100%);
-    backdrop-filter: blur(12px);
-    z-index: 900;
-    display: flex;
-    flex-direction: column;
-    transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s;
-    pointer-events: auto;
-  }
-  .subtitle-panel.hidden {
-    transform: translateY(100%);
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .subtitle-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 8px 20px 4px;
-    flex-shrink: 0;
-  }
-  .subtitle-title {
-    font-size: 10px;
-    font-weight: 600;
-    color: rgba(255,255,255,0.5);
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .subtitle-live-dot {
-    width: 6px; height: 6px;
-    border-radius: 50%;
-    background: var(--recording);
-    animation: rec-pulse 1.5s infinite;
-  }
-  .subtitle-toggle-btn {
-    background: none; border: none;
-    color: rgba(255,255,255,0.4);
-    font-size: 16px; cursor: pointer;
-    padding: 4px;
-    transition: color 0.15s;
-  }
-  .subtitle-toggle-btn:hover { color: white; }
-
-  .subtitle-scroll {
-    flex: 1;
-    overflow-y: auto;
-    padding: 0 20px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    scroll-behavior: smooth;
-  }
-  .subtitle-scroll::-webkit-scrollbar { width: 3px; }
-  .subtitle-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 2px; }
-
-  .sub-line {
-    display: flex;
-    gap: 10px;
-    align-items: flex-start;
-    animation: subFadeIn 0.3s ease;
-    padding: 3px 0;
-  }
-  @keyframes subFadeIn {
-    from { opacity: 0; transform: translateY(8px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-
-  .sub-speaker {
-    font-size: 12px;
-    font-weight: 700;
-    min-width: 80px;
-    text-align: right;
-    flex-shrink: 0;
-    padding-top: 1px;
-  }
-  .sub-text {
-    font-size: 15px;
-    line-height: 1.5;
-    color: rgba(255,255,255,0.95);
-    text-shadow: 0 1px 4px rgba(0,0,0,0.6);
-  }
-  .sub-time {
-    font-size: 10px;
-    color: rgba(255,255,255,0.3);
-    min-width: 40px;
-    padding-top: 3px;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Speaker colors — 自動循環 */
-  .sub-speaker.s0 { color: #a78bfa; }
-  .sub-speaker.s1 { color: #22d3a5; }
-  .sub-speaker.s2 { color: #f59e0b; }
-  .sub-speaker.s3 { color: #f87171; }
-  .sub-speaker.s4 { color: #60a5fa; }
-  .sub-speaker.s5 { color: #fb7185; }
-  .sub-speaker.s6 { color: #34d399; }
-  .sub-speaker.s7 { color: #fbbf24; }
+  /* ── 錄影畫面與字幕（錄音中：主畫面；回放：疊在影片底部）── */
+  .stage { display: none; position: relative; flex: 1; min-height: 200px; border-radius: 12px; overflow: hidden; background: #000; border: 1px solid var(--border); }
+  body.live-stage .stage { display: block; }
+  .stage video { display: none; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  .stage.has-video video { display: block; }
+  .captions { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 16px 14px; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
+  .stage:not(.has-video) .captions { top: 0; justify-content: center; }
+  .cap-line { max-width: 92%; padding: 3px 10px; border-radius: 6px; background: rgba(0,0,0,0.72); color: #fff; font-size: 18px; line-height: 1.45; text-align: center; text-shadow: 0 1px 3px rgba(0,0,0,0.8); }
+  .stage:not(.has-video) .cap-line { background: none; font-size: 22px; }
+  .cap-line.partial { opacity: 0.65; }
+  .cap-speaker { font-size: 0.75em; font-weight: 700; margin-right: 8px; }
+  .cap-hint { color: rgba(255,255,255,0.45); font-size: 13px; text-align: center; padding: 0 16px; }
+  .cap-speaker.s0 { color: #a78bfa; }
+  .cap-speaker.s1 { color: #22d3a5; }
+  .cap-speaker.s2 { color: #f59e0b; }
+  .cap-speaker.s3 { color: #f87171; }
+  .cap-speaker.s4 { color: #60a5fa; }
+  .cap-speaker.s5 { color: #fb7185; }
+  .cap-speaker.s6 { color: #34d399; }
+  .cap-speaker.s7 { color: #fbbf24; }
+  /* 「📝 逐字稿」關閉時（錄音中預設關閉） */
+  body.transcript-closed #transcriptPanel { display: none; }
 
   /* 字幕按鈕 (錄音控制列中) */
   .subtitle-btn {
@@ -762,6 +678,12 @@
   .media-panel.show { display: block; }
   .media-panel video { width: 100%; max-height: 320px; background: #000; border-radius: 8px; display: block; }
   .media-panel audio { width: 100%; display: block; }
+  .media-frame { position: relative; }
+  .media-frame:not(.audio-only) .captions { bottom: 40px; }   /* 不擋到影片的播放控制列 */
+  .media-frame .cap-line { font-size: 15px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .media-frame.audio-only { min-height: 64px; margin-bottom: 6px; border-radius: 8px; background: #000; }
+  .media-frame.audio-only .captions { top: 0; justify-content: center; }
+  .media-frame.audio-only .cap-line { background: none; }
   .media-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; font-size: 11px; color: var(--text-muted); }
   .media-tools button, .media-tools a { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text-secondary); font-size: 11px; cursor: pointer; text-decoration: none; font-family: inherit; }
   .media-tools button.active { color: var(--accent); border-color: var(--accent); }
@@ -785,8 +707,6 @@
     .viewer-tabs button { flex: 1; padding: 14px 0; background: none; border: none; color: var(--text-muted); font-size: 14px; font-family: inherit; }
     .viewer-tabs button.active { color: var(--accent); font-weight: 600; }
     body.viewer .rec-controls { flex-wrap: wrap; }
-    /* 逐字稿分頁本身就即時更新：不另外開字幕面板（固定在底部，會蓋住 AI 助手的輸入框） */
-    body.viewer .subtitle-panel, body.viewer #subtitleBtn { display: none !important; }
     body.viewer .viewer-logout, body.viewer .rec-status { white-space: nowrap; }
   }
   @media (max-width: 760px) {
@@ -832,7 +752,7 @@
         <button class="rec-btn pause-rec host-only" id="pauseBtn" onclick="togglePause()" style="display:none">⏸ 暫停</button>
         <button class="rec-btn stop-rec host-only" id="stopBtn" onclick="stopRecord()" style="display:none">⏹ 停止</button>
         <button class="rec-btn video-rec host-only" id="videoBtn" onclick="toggleVideo()" style="display:none" title="錄下整個螢幕或某個視窗（會跳出選擇視窗）">🎥 錄影</button>
-        <button class="subtitle-btn" id="subtitleBtn" onclick="toggleSubtitle()" title="即時字幕">💬 字幕</button>
+        <button class="subtitle-btn host-only active" id="transcriptBtn" onclick="toggleTranscript()" title="打開／關閉逐字稿（錄音中預設關閉，只看錄影畫面與字幕）">📝 逐字稿</button>
         <button class="subtitle-btn host-only" id="filesBtn" onclick="toggleFileBrowser()" title="檔案管理">📁 檔案</button>
         <button class="subtitle-btn" id="historyBtn" onclick="toggleMeetingHistory()" title="歷史會議回放">📂 歷史</button>
         <button class="subtitle-btn host-only" id="settingsBtn" onclick="toggleSettings()" title="系統設定">⚙️ 設定</button>
@@ -842,14 +762,22 @@
 
     <div class="panels-area">
 
+      <!-- 錄音中：錄影畫面（沒有錄影時只顯示字幕），字幕在底部 -->
+      <div class="stage host-only" id="stage">
+        <video id="stageVideo" muted playsinline></video>
+        <div class="captions" id="liveCaptions"></div>
+      </div>
+
+      <!-- 回放：錄影／錄音（字幕疊在影片底部） -->
+      <div class="media-panel host-only" id="mediaPanel"></div>
+
       <!-- Transcript Panel -->
       <div class="panel" id="transcriptPanel">
         <div class="panel-header" onclick="togglePanel('transcriptPanel')">
-          <span class="panel-title">📝 即時轉錄</span>
+          <span class="panel-title">📝 逐字稿</span>
           <span class="panel-collapse">▾</span>
         </div>
         <div class="panel-body">
-          <div class="media-panel host-only" id="mediaPanel"></div>
           <div class="transcript-area" id="transcriptArea">
             <div class="transcript-placeholder" style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">按「開始錄製」後，逐字稿會即時顯示在這裡<br/>也可以從「📂 歷史」開啟過去的會議</div>
           </div>
@@ -897,22 +825,6 @@
   </div>
 </div>
 
-
-<!-- Live Subtitle Panel -->
-<div class="subtitle-panel hidden" id="subtitlePanel">
-  <div class="subtitle-header">
-    <span class="subtitle-title">
-      <span class="subtitle-live-dot"></span>
-      即時字幕 — LIVE SUBTITLE
-    </span>
-    <button class="subtitle-toggle-btn" onclick="toggleSubtitle()" title="關閉字幕">✕</button>
-  </div>
-  <div class="subtitle-scroll" id="subtitleScroll">
-    <div class="sub-line" style="justify-content:center;padding:20px">
-      <span class="sub-text" style="color:rgba(255,255,255,0.3);font-size:13px">等待語音輸入...</span>
-    </div>
-  </div>
-</div>
 
 <!-- Live Preview Container -->
 
@@ -1213,21 +1125,21 @@ function handleWSMessage(data) {
   switch (data.type) {
     case 'transcript':
       if (data.after_meeting) {
-        // 停止錄音後才轉出的（背景轉逐字稿）：只在畫面正顯示這一場時補上，不放進即時字幕
+        // 停止錄音後才轉出的（背景轉逐字稿）：只在畫面正顯示這一場時補上，不放進錄影畫面的字幕
         // 時間顯示會議中說這句的時間（與歷史會議相同），不是背景轉完的時間
         if (!recording && !startingRec && currentMeetingId === data.meeting_id)
           addTranscriptSegment({ ...data.segment, display_time: fmtClock(Math.floor(data.segment.timestamp || 0)) }, data.meeting_id);
         break;
       }
       if (data.segment.speaker_id != null) removePartials(data.segment.speaker_id);
-      addSubtitleLine(data.segment);
+      addLiveCaption(data.segment);
       addTranscriptSegment(data.segment, data.meeting_id);
       break;
     case 'transcript_partial':
       showPartial(data);
       break;
     case 'transcript_correction':
-      updateSubtitleLine(data.segment_id, data.text);
+      updateLiveCaption(data.segment_id, data.text);
       updateTranscriptSegment(data.segment_id, data.text);
       break;
     case 'meeting_start':
@@ -1265,66 +1177,93 @@ function handleWSMessage(data) {
   }
 }
 
-// ── Live Subtitle ──────────────────────────────
-let subtitleVisible = false;
+// ── 錄影畫面與字幕（錄音中）、「📝 逐字稿」開關 ─────────
+// 錄音中主畫面是錄影畫面（沒有錄影時只顯示字幕），最新幾句字幕在底部；逐字稿框預設關閉，按「📝 逐字稿」打開。
+// 停止錄音、開啟歷史會議時逐字稿框打開（點時間跳轉、修改都在這裡）。檢視者不受影響（一律顯示逐字稿）
+const LIVE_CAPTION_LINES = 2;      // 正式文字顯示最新幾句（另加還在說的暫定文字）
+const CAPTION_MAX_CHARS = 60;      // 錄音中的字幕太長時只顯示最後這些字
+let transcriptOpen = true;
+let liveCaptions = [];             // [{ id, speaker, text }]
+let livePartials = {};             // speaker_id → { speaker, text }
 
-function toggleSubtitle() {
-  subtitleVisible = !subtitleVisible;
-  const panel = document.getElementById('subtitlePanel');
-  const btn = document.getElementById('subtitleBtn');
-  if (subtitleVisible) {
-    panel.classList.remove('hidden');
-    btn.classList.add('active');
-  } else {
-    panel.classList.add('hidden');
-    btn.classList.remove('active');
+function setTranscriptOpen(open) {
+  transcriptOpen = !!open;
+  document.body.classList.toggle('transcript-closed', !transcriptOpen && !IS_VIEWER);
+  const btn = document.getElementById('transcriptBtn');
+  if (btn) btn.classList.toggle('active', transcriptOpen);
+  if (transcriptOpen) autoScrollTranscript(document.getElementById('transcriptArea'));
+}
+
+function toggleTranscript() {
+  if (IS_VIEWER) return;
+  setTranscriptOpen(!transcriptOpen);
+}
+
+// 錄音中的主畫面：on = 開始錄音（逐字稿框收起），off = 停止（逐字稿框打開）
+function setLiveStage(on) {
+  if (IS_VIEWER) return;
+  document.body.classList.toggle('live-stage', !!on);
+  liveCaptions = [];
+  livePartials = {};
+  if (on) hideMeetingMedia();         // 其他分頁開始錄音時，這個分頁原本的回放播放器也收起來
+  else setStageVideo(null);
+  setTranscriptOpen(!on);
+  renderLiveCaptions();
+}
+
+function setStageVideo(stream) {
+  const stage = document.getElementById('stage');
+  const v = document.getElementById('stageVideo');
+  if (!stage || !v) return;
+  v.srcObject = stream || null;
+  stage.classList.toggle('has-video', !!stream);
+  if (stream) v.play().catch(() => {});
+}
+
+function captionHtml(speaker, text, partial, maxChars) {
+  let t = String(text || '');
+  if (maxChars && t.length > maxChars) t = '…' + t.slice(-maxChars);
+  return '<div class="cap-line' + (partial ? ' partial' : '') + '"><span class="cap-speaker s' + getSpeakerColor(speaker) + '">' +
+    esc(speaker) + '</span>' + esc(t) + '</div>';
+}
+
+function renderLiveCaptions() {
+  const box = document.getElementById('liveCaptions');
+  if (!box) return;
+  if (!liveMode) { box.innerHTML = '<div class="cap-hint">' + esc(LIVE_OFF_NOTE) + '</div>'; return; }
+  const partials = Object.values(livePartials);
+  if (!liveCaptions.length && !partials.length) {
+    box.innerHTML = recording ? '<div class="cap-hint">🎙 錄製中，等待語音…</div>' : '';
+    return;
   }
+  box.innerHTML = liveCaptions.slice(-LIVE_CAPTION_LINES).map(c => captionHtml(c.speaker, c.text, false, CAPTION_MAX_CHARS)).join('') +
+    partials.map(p => captionHtml(p.speaker, p.text, true, CAPTION_MAX_CHARS)).join('');
+}
+
+function addLiveCaption(segment) {
+  liveCaptions.push({ id: segment.id, speaker: segment.speaker_name, text: segment.text });
+  if (liveCaptions.length > LIVE_CAPTION_LINES) liveCaptions = liveCaptions.slice(-LIVE_CAPTION_LINES);
+  renderLiveCaptions();
+}
+
+function updateLiveCaption(id, text) {
+  const c = liveCaptions.find(x => String(x.id) === String(id));
+  if (c) { c.text = text; renderLiveCaptions(); }
+}
+
+function removeLiveCaption(id) {
+  const n = liveCaptions.length;
+  liveCaptions = liveCaptions.filter(x => String(x.id) !== String(id));
+  if (liveCaptions.length !== n) renderLiveCaptions();
 }
 
 function getSpeakerColor(name) {
-  if (!speakerColorMap[name]) {
+  // 值可能是 0（第一位說話者）：要用「有沒有這個名字」判斷，否則第一位的顏色每次都換
+  if (!Object.prototype.hasOwnProperty.call(speakerColorMap, name)) {
     speakerColorMap[name] = speakerColorIndex % 8;
     speakerColorIndex++;
   }
   return speakerColorMap[name];
-}
-
-function formatTimestamp(sec) {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function addSubtitleLine(segment) {
-  const scroll = document.getElementById('subtitleScroll');
-
-  // 移除等待提示
-  const placeholder = scroll.querySelector('.sub-line[style]');
-  if (placeholder) placeholder.remove();
-
-  const colorIdx = getSpeakerColor(segment.speaker_name);
-  const line = document.createElement('div');
-  line.className = 'sub-line';
-  line.dataset.id = segment.id;
-  line.innerHTML = `
-    <span class="sub-time">${formatTimestamp(segment.timestamp)}</span>
-    <span class="sub-speaker s${colorIdx}">${esc(segment.speaker_name)}</span>
-    <span class="sub-text">${esc(segment.text)}</span>
-  `;
-  scroll.insertBefore(line, scroll.querySelector('.partial'));   // 暫定文字固定在最下方
-
-  // 保持最多 50 行
-  while (scroll.children.length > 50) {
-    scroll.removeChild(scroll.firstChild);
-  }
-
-  // 自動捲到底
-  scroll.scrollTop = scroll.scrollHeight;
-
-  // 如果字幕面板未開啟且正在錄製，自動開啟
-  if (!subtitleVisible && recording) {
-    toggleSubtitle();
-  }
 }
 
 function addTranscriptSegment(segment, meetingId, beforeEl) {
@@ -1338,6 +1277,7 @@ function addTranscriptSegment(segment, meetingId, beforeEl) {
   seg.className = 'seg';
   seg.dataset.id = segment.id;
   seg.dataset.meeting = meetingId || currentMeetingId || '';
+  if (segment.timestamp != null) seg.dataset.ts = segment.timestamp;   // 停止後回放：點時間跳到錄影的這個時間點
   seg.innerHTML = `
     <span class="seg-time">${timeStr}</span>
     <span class="seg-speaker">${esc(segment.speaker_name)}</span>
@@ -1360,34 +1300,19 @@ function findPartial(container, speakerId) {
 }
 
 function removePartials(speakerId) {
-  for (const id of ['subtitleScroll', 'transcriptArea']) {
-    const c = document.getElementById(id);
-    if (!c) continue;
-    c.querySelectorAll('.partial').forEach(el => {
-      if (speakerId === undefined || el.dataset.speaker === speakerId) el.remove();
-    });
-  }
+  document.getElementById('transcriptArea').querySelectorAll('.partial').forEach(el => {
+    if (speakerId === undefined || el.dataset.speaker === speakerId) el.remove();
+  });
+  if (speakerId === undefined) livePartials = {};
+  else delete livePartials[speakerId];
+  renderLiveCaptions();
 }
 
 function showPartial(data) {
   if (!data.text) { removePartials(data.speaker_id); return; }   // 這句最後沒有正式文字
 
-  const scroll = document.getElementById('subtitleScroll');
-  let line = findPartial(scroll, data.speaker_id);
-  if (!line) {
-    const placeholder = scroll.querySelector('.sub-line[style]');
-    if (placeholder) placeholder.remove();
-    line = document.createElement('div');
-    line.className = 'sub-line partial';
-    line.dataset.speaker = data.speaker_id;
-    line.innerHTML = `<span class="sub-time"></span><span class="sub-speaker s${getSpeakerColor(data.speaker_name)}"></span><span class="sub-text"></span>`;
-    line.querySelector('.sub-speaker').textContent = data.speaker_name;
-    scroll.appendChild(line);
-  }
-  line.querySelector('.sub-time').textContent = formatTimestamp(data.timestamp);
-  line.querySelector('.sub-text').textContent = data.text;
-  scroll.scrollTop = scroll.scrollHeight;
-  if (!subtitleVisible && recording) toggleSubtitle();
+  livePartials[data.speaker_id] = { speaker: data.speaker_name, text: data.text };
+  renderLiveCaptions();
 
   const area = document.getElementById('transcriptArea');
   let seg = findPartial(area, data.speaker_id);
@@ -1401,18 +1326,6 @@ function showPartial(data) {
   }
   seg.querySelector('.seg-text').textContent = data.text;
   autoScrollTranscript(area);
-}
-
-function updateSubtitleLine(id, newText) {
-  const line = document.querySelector(`.sub-line[data-id="${id}"]`);
-  if (line) {
-    const textSpan = line.querySelector('.sub-text');
-    if (textSpan) {
-      textSpan.textContent = newText + ' ✨';
-      textSpan.style.color = 'var(--accent)';
-      setTimeout(() => textSpan.style.color = '', 1500);
-    }
-  }
 }
 
 function updateTranscriptSegment(id, newText) {
@@ -1461,9 +1374,7 @@ function onMeetingStart(data, restored) {
   document.getElementById('chatArea').innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:20px">錄製已開始，可以開始提問 🎙</div>';
   chatHistory = [];
 
-  // 清空字幕
-  document.getElementById('subtitleScroll').innerHTML =
-    '<div class="sub-line" style="justify-content:center;padding:12px"><span class="sub-text" style="color:rgba(255,255,255,0.3);font-size:13px">🎙 錄製中，等待語音...</span></div>';
+  setLiveStage(true);
   applyLiveModeUI();
 }
 
@@ -1524,6 +1435,7 @@ function toggleRecord() {
   document.getElementById('stopBtn').style.display = 'flex';
   document.getElementById('videoBtn').style.display = 'flex';
   hideMeetingMedia();
+  setLiveStage(true);
   document.getElementById('recStatusText').textContent = '錄製中';
   startTimer();
   toast('⏺ 錄製已開始', 'success');
@@ -1577,11 +1489,13 @@ async function startLocalRecInner() {
   applyLiveModeUI();
 }
 
-// 關閉「即時字幕」時：開會期間只錄音，停止後才在背景轉逐字稿
+// 關閉「即時轉錄」時：開會期間只錄音，停止後才在背景轉逐字稿
 let liveMode = true;
+const LIVE_OFF_NOTE = '🎙 只錄音中：停止錄音後才轉成逐字稿（設定中的「即時轉錄」已關閉）';
 function applyLiveModeUI() {
+  renderLiveCaptions();
   if (liveMode) return;
-  const note = '🎙 只錄音中：停止錄音後才轉成逐字稿（設定中的「即時字幕」已關閉）';
+  const note = LIVE_OFF_NOTE;
   const area = document.getElementById('transcriptArea');
   if (!area.querySelector('.live-off-note')) {
     const div = document.createElement('div');
@@ -1590,9 +1504,6 @@ function applyLiveModeUI() {
     div.textContent = note;
     area.prepend(div);
   }
-  document.getElementById('subtitleScroll').innerHTML =
-    '<div class="sub-line live-off-note" style="justify-content:center;padding:12px"><span class="sub-text" style="color:rgba(255,255,255,0.3);font-size:13px"></span></div>';
-  document.querySelector('#subtitleScroll .sub-text').textContent = note;
 }
 
 // 本機時間的檔名用時間戳，格式與後端匯出檔一致：20261201_164040
@@ -1666,7 +1577,8 @@ function endRecordingUI() {
   document.getElementById('videoBtn').style.display = 'none';
   if (videoRec) stopVideo(false);       // 其他畫面停止了錄音：這個畫面的錄影也結束
   document.getElementById('recStatusText').textContent = '尚未錄製';
-  document.querySelectorAll('#transcriptArea .live-off-note, #subtitleScroll .live-off-note').forEach(el => el.remove());
+  document.querySelectorAll('#transcriptArea .live-off-note').forEach(el => el.remove());
+  setLiveStage(false);
 }
 
 function stopRecord() {
@@ -1858,7 +1770,6 @@ function onDiarization(data) {
   } else if (data.state === 'done' && data.segments && data.segments.length) {
     data.segments.forEach(s => {
       document.querySelectorAll('.seg[data-id="' + s.id + '"] .seg-speaker').forEach(el => { el.textContent = s.speaker_name; });
-      document.querySelectorAll('.sub-line[data-id="' + s.id + '"] .sub-speaker').forEach(el => { el.textContent = s.speaker_name; });
     });
     toast('👥 已分辨出 ' + data.speakers + ' 位說話者' + (data.reexported ? '，匯出檔已更新' : '') +
           '；同一人有多個名稱時，改成同一個名字即可合併（改完再按「📄 匯出」更新匯出檔）', 'success');
@@ -1921,7 +1832,7 @@ function onPostTranscription(d) {
   }
 }
 
-// 把後端回傳的段落內容套用到逐字稿與字幕（同一段可能同時出現在兩處）
+// 把後端回傳的段落內容套用到逐字稿與錄音中的字幕
 function applySegmentUpdate(s) {
   document.querySelectorAll('.seg[data-id="' + s.id + '"]').forEach(el => {
     el.querySelector('.seg-speaker').textContent = s.speaker_name;
@@ -1929,10 +1840,8 @@ function applySegmentUpdate(s) {
     delete t.dataset.raw;
     t.textContent = s.text;
   });
-  document.querySelectorAll('.sub-line[data-id="' + s.id + '"]').forEach(el => {
-    el.querySelector('.sub-speaker').textContent = s.speaker_name;
-    el.querySelector('.sub-text').textContent = s.text;
-  });
+  const c = liveCaptions.find(x => String(x.id) === String(s.id));
+  if (c) { c.speaker = s.speaker_name; c.text = s.text; renderLiveCaptions(); }
 }
 
 async function deleteSegment(segEl) {
@@ -1946,7 +1855,8 @@ async function deleteSegment(segEl) {
     toast('❌ 刪除失敗' + (typeof d.detail === 'string' ? '：' + d.detail : ''), 'error');
     return;
   }
-  document.querySelectorAll('.seg[data-id="' + id + '"], .sub-line[data-id="' + id + '"]').forEach(el => el.remove());
+  document.querySelectorAll('.seg[data-id="' + id + '"]').forEach(el => el.remove());
+  removeLiveCaption(id);
   toast('🗑 已刪除這段', 'success');
 }
 
@@ -2406,7 +2316,7 @@ function applyTheme(theme) {
   }
 }
 
-// 快捷鍵 Ctrl+Shift+T = 主題切換, Ctrl+Shift+S = 字幕切換
+// 快捷鍵 Ctrl+Shift+T = 主題切換, Ctrl+Shift+S = 打開／關閉逐字稿
 document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.shiftKey && e.key === 'T') {
     e.preventDefault();
@@ -2414,7 +2324,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.ctrlKey && e.shiftKey && e.key === 'S') {
     e.preventDefault();
-    toggleSubtitle();
+    toggleTranscript();
   }
 });
 
@@ -2741,6 +2651,7 @@ async function toggleVideo() {
   if (paused) recorder.pause();
   videoRec = vr;
   updateVideoUI();
+  setStageVideo(stream);
   toast('🎥 開始錄影（第 ' + d.index + ' 段）；停止錄音時會一起停止', 'success');
 }
 
@@ -2762,6 +2673,7 @@ async function stopVideo(announce) {
   if (!vr) return;
   videoRec = null;
   updateVideoUI();
+  setStageVideo(null);
   if (vr.recorder.state !== 'inactive') {
     await new Promise(res => { vr.recorder.addEventListener('stop', res, { once: true }); vr.recorder.stop(); });
   }
@@ -2796,9 +2708,9 @@ async function loadMeetingMedia(meetingId) {
   const base = '/api/meetings/' + encodeURIComponent(meetingId) + '/files/';
   let html = '';
   if (info.videos.length) {
-    html += '<video id="mediaPlayer" controls preload="metadata"></video>';
+    html += '<div class="media-frame"><video id="mediaPlayer" controls preload="metadata"></video><div class="captions" id="replayCaptions"></div></div>';
   } else if (info.audio) {
-    html += '<audio id="mediaPlayer" controls preload="metadata"></audio>';
+    html += '<div class="media-frame audio-only"><div class="captions" id="replayCaptions"></div></div><audio id="mediaPlayer" controls preload="metadata"></audio>';
   }
   html += '<div class="media-tools">';
   if (info.videos.length > 1) {
@@ -2863,17 +2775,38 @@ function seekMediaTo(meetingSec) {
   return true;
 }
 
-// 播放時標示目前播到的段落
+// 字幕顯示多久：依字數估計（每秒約 4 字，至少 2 秒、最多 10 秒），且不超過下一句開始的時間。
+// 與會議資料夾的 錄影.srt 相同（backend/core/export.py caption_end）
+function captionEnd(start, text, nextStart) {
+  const end = start + Math.min(10, Math.max(2, String(text || '').length / 4 + 1));
+  return nextStart != null && nextStart > start ? Math.min(end, nextStart) : end;
+}
+
+// 播放時標示目前播到的段落，並在影片底部顯示這一句字幕
 function highlightPlayingSegment() {
   if (!mediaState || !mediaState.el || !mediaState.current) return;
   const t = mediaState.el.currentTime + (mediaState.current.offset || 0);
-  let hit = null;
-  document.querySelectorAll('#transcriptArea .seg[data-ts]').forEach(s => { if (Number(s.dataset.ts) <= t + 0.2) hit = s; });
+  const segs = [...document.querySelectorAll('#transcriptArea .seg[data-ts]')];
+  let idx = -1;
+  segs.forEach((s, i) => { if (Number(s.dataset.ts) <= t + 0.2) idx = i; });
+  const hit = idx >= 0 ? segs[idx] : null;
   document.querySelectorAll('#transcriptArea .seg-playing').forEach(s => { if (s !== hit) s.classList.remove('seg-playing'); });
   if (hit && !hit.classList.contains('seg-playing')) {
     hit.classList.add('seg-playing');
-    if (!mediaState.el.paused) hit.scrollIntoView({ block: 'nearest' });
+    if (!mediaState.el.paused && transcriptOpen) hit.scrollIntoView({ block: 'nearest' });
   }
+  const box = document.getElementById('replayCaptions');
+  if (!box) return;
+  let html = '';
+  if (hit) {
+    const text = segRawText(hit);
+    const next = segs[idx + 1] ? Number(segs[idx + 1].dataset.ts) : null;
+    if (t <= captionEnd(Number(hit.dataset.ts), text, next)) {
+      const sp = hit.querySelector('.seg-speaker');
+      html = captionHtml(sp ? sp.textContent : '', text, false);
+    }
+  }
+  if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
 }
 
 // 回放時點段落的時間 → 錄影／錄音跳到那個時間點（委派在逐字稿區，段落重新載入也有效）
@@ -2900,7 +2833,8 @@ function onMediaReady(data) {
   if (data.videos && data.videos.some(v => v.state === 'done')) parts.push('錄影');
   if (data.videos && data.videos.some(v => v.state === 'raw')) toast('⚠️ 有一段錄影無法合併錄音，已保留原始錄影', 'error');
   if (parts.length) toast('🎞 ' + parts.join('、') + '已存到會議資料夾', 'success');
-  if (mediaState && mediaState.meetingId === data.meeting_id) loadMeetingMedia(data.meeting_id);
+  if ((mediaState && mediaState.meetingId === data.meeting_id) ||
+      (!recording && !startingRec && currentMeetingId === data.meeting_id)) loadMeetingMedia(data.meeting_id);
 }
 
 // ── File Browser ────────────────────────────────
@@ -3311,7 +3245,7 @@ async function deleteFile(type, name) {
   </div>
 
   <div style="border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:16px">
-    <label style="font-size:11px;color:var(--accent);font-weight:600;text-transform:uppercase;letter-spacing:1px">📝 即時字幕</label>
+    <label style="font-size:11px;color:var(--accent);font-weight:600;text-transform:uppercase;letter-spacing:1px">📝 即時轉錄</label>
     <div style="display:flex;gap:8px;margin-top:6px;align-items:center">
       <input type="checkbox" id="sLiveTranscription" style="accent-color:var(--accent);width:16px;height:16px;">
       <label for="sLiveTranscription" style="font-size:13px;color:var(--text-primary);">錄音時邊錄邊轉逐字稿</label>

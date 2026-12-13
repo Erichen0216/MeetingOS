@@ -219,6 +219,9 @@ def _export_transcript(meeting_id: str) -> Optional[dict]:
             encoding="utf-8",
         )
 
+        # 每段錄影的字幕檔（錄影還在合併時這裡沒有；合併完成後 services/media.py 會再寫一次）
+        _write_subtitles(folder, segments)
+
         logger.info(f"Transcript exported ({len(segments)} segments)")
 
         return {
@@ -236,6 +239,104 @@ def _export_transcript(meeting_id: str) -> Optional[dict]:
         return None
     finally:
         session.close()
+
+
+# ── 錄影字幕檔（.srt）──────────────────
+# 錄影.mp4 旁邊放 錄影.srt（多段時 錄影-2.mp4 → 錄影-2.srt）：VLC、Windows「電影與電視」等播放程式會自動帶出字幕。
+# 逐字稿只記每句開始的時間，字幕顯示多久依字數估計，且不超過下一句開始；與回放畫面的字幕相同（frontend captionEnd）
+CAPTION_MIN_SEC = 2.0
+CAPTION_MAX_SEC = 10.0
+CAPTION_CHARS_PER_SEC = 4.0
+CAPTION_MIN_VISIBLE = 0.3          # 錄影開始或結束時被切到只剩這麼短的字幕不放（只會閃一下）
+
+
+def caption_end(start: float, text: str, next_start: Optional[float]) -> float:
+    end = start + min(CAPTION_MAX_SEC, max(CAPTION_MIN_SEC, len(text or "") / CAPTION_CHARS_PER_SEC + 1))
+    if next_start is not None and next_start > start:
+        end = min(end, next_start)
+    return end
+
+
+def _srt_time(sec: float) -> str:
+    ms = int(round(max(0.0, sec) * 1000))
+    h, ms = divmod(ms, 3_600_000)
+    m, ms = divmod(ms, 60_000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def build_srt(segments, offset: float, duration: Optional[float]) -> str:
+    """segments：依時間排序的 (會議秒數, 說話者, 文字)。offset：錄影開始時的會議時間；duration：錄影秒數（不知道時 None）。
+    只放錄影期間的句子，時間換成錄影的時間。沒有任何一句 → 空字串"""
+    out = []
+    for i, (start, speaker, text) in enumerate(segments):
+        text = " ".join(str(text or "").split())
+        if not text:
+            continue
+        nxt = segments[i + 1][0] if i + 1 < len(segments) else None
+        a = start - offset
+        b = caption_end(start, text, nxt) - offset
+        if duration is not None:
+            b = min(b, duration)          # 錄影結束後才開始的句子 → b <= a，下面略過
+        if b <= 0:
+            continue
+        a = max(0.0, a)
+        if b - a < CAPTION_MIN_VISIBLE:
+            continue
+        speaker = " ".join(str(speaker or "").split())     # 名稱可由使用者修改：含換行會弄壞字幕檔的格式
+        line = f"{speaker}：{text}" if speaker else text
+        out.append(f"{len(out) + 1}\n{_srt_time(a)} --> {_srt_time(b)}\n{line}\n")
+    return "\n".join(out)
+
+
+def _write_subtitles(folder: Path, segments) -> list:
+    """依 media.json 的錄影清單，替每段已存好的錄影寫字幕檔。回傳寫出的檔名"""
+    from backend.services import meeting_files
+    try:
+        meta = json.loads((folder / meeting_files.MEDIA_JSON).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    rows = [(float(s.timestamp or 0.0), s.speaker_name or "", s.text or "") for s in segments]
+    rows.sort(key=lambda r: r[0])
+    written = []
+    for v in meta.get("videos") or []:
+        name = v.get("file")
+        if not name or not (folder / name).is_file():
+            continue
+        dest = folder / (Path(name).stem + ".srt")
+        srt = build_srt(rows, float(v.get("offset") or 0.0), v.get("duration"))
+        try:
+            if not srt:
+                dest.unlink(missing_ok=True)
+                continue
+            tmp = folder / f".{dest.name}.tmp"
+            tmp.write_text(srt, encoding="utf-8-sig")       # 加 BOM：Windows 的播放程式才不會把中文當成亂碼
+            tmp.replace(dest)
+            written.append(dest.name)
+        except OSError as e:
+            logger.warning(f"Could not write subtitle file: {type(e).__name__}")
+    return written
+
+
+def write_subtitles(meeting_id: str) -> list:
+    """錄影合併完成後（services/media.py）：替這場的每段錄影寫字幕檔。回傳寫出的檔名"""
+    from backend.services import meeting_files
+    with _export_lock:
+        session = get_session()
+        try:
+            meeting = session.get(Meeting, meeting_id)
+            folder = meeting_files.get_folder(meeting) if meeting else None
+            if folder is None or not folder.is_dir():
+                return []
+            segments = (session.query(TranscriptSegment)
+                        .filter(TranscriptSegment.meeting_id == meeting_id)
+                        .order_by(TranscriptSegment.timestamp).all())
+            return _write_subtitles(folder, segments)
+        except Exception:
+            logger.exception("Failed to write subtitle files")
+            return []
+        finally:
+            session.close()
 
 
 def _write_attendance_csv(path: Path, records: list) -> None:

@@ -6,6 +6,7 @@
 - 匯出寫進會議資料夾（含人員進出紀錄 CSV）；舊的匯出檔仍找得到
 - 錄音：兩軌對齊混音、AAC 編碼、時間長度、暫存刪除、不保留時刪除
 - 錄影：開始（offset）、分段上傳、結束、合併錄音中對應的時段、停止後的上傳被拒絕、當機後補做
+- 每段錄影旁的字幕檔（錄影.srt）：時間換成錄影的時間、只放錄影期間的句子、重新匯出時更新
 - 播放檔案支援 Range；檢視者不能用；設定輸出資料夾
 用 PyAV 產生測試影片（h264 fMP4、VP8 webm），不需要瀏覽器。
 """
@@ -112,10 +113,12 @@ def test_delete_generated_keeps_user_files(env):
     mid = _meeting()
     f = meeting_files.ensure_folder(mid)
     for name in ("逐字稿.txt", "逐字稿.json", "錄音.m4a", "錄影.mp4", "錄影-2.webm", "人員進出紀錄.csv", "media.json",
-                 ".mic.pcm", ".錄影-3.part.mp4"):
+                 ".mic.pcm", ".錄影-3.part.mp4", "錄影.srt", "錄影-2.srt"):
         (f / name).write_bytes(b"x")
     (f / "我的筆記.docx").write_bytes(b"x")
-    assert meeting_files.delete_generated(f) == 9
+    (f / "我的字幕.srt").write_bytes(b"x")
+    assert meeting_files.delete_generated(f) == 11
+    (f / "我的字幕.srt").unlink()
     assert [p.name for p in f.iterdir()] == ["我的筆記.docx"]           # 使用者的檔案保留、資料夾保留
     (f / "我的筆記.docx").unlink()
     (f / "逐字稿.txt").write_bytes(b"x")
@@ -398,3 +401,79 @@ def test_unwritable_output_dir_does_not_block_recording(env, monkeypatch):
     monkeypatch.setattr(meeting_files, "ensure_folder", boom)
     assert media.begin(mid) is False
     media.on_audio(mid, "mic", _tone(1, 440))                         # 不會出錯
+
+
+# ── 錄影字幕檔（.srt）──────────────────────────
+
+def test_build_srt_timing():
+    from backend.core.export import build_srt, caption_end
+    assert caption_end(10.0, "短", None) == 12.0                       # 至少 2 秒
+    assert caption_end(10.0, "字" * 100, None) == 20.0                 # 最多 10 秒
+    assert caption_end(10.0, "字" * 12, 13.0) == 13.0                  # 不超過下一句開始
+    rows = [(1.0, "甲", "錄影開始前說的"), (4.5, "乙", "第一句"), (6.0, "甲", "第二\n句"), (30.0, "乙", "錄影結束後"),
+            (8.0, "", "   ")]
+    rows = sorted(rows)
+    srt = build_srt(rows, offset=5.0, duration=10.0)
+    blocks = srt.strip().split("\n\n")
+    assert blocks == [
+        "1\n00:00:00,000 --> 00:00:01,000\n乙：第一句",               # 4.5 開始（錄影前 0.5 秒）→ 從 0 起；到下一句 6.0
+        "2\n00:00:01,000 --> 00:00:03,000\n甲：第二 句",               # 換行變空白；空白的那句（8.0）不算
+    ]
+    assert build_srt(rows, offset=100.0, duration=5.0) == ""
+    assert "王 小明：你好" in build_srt([(0.0, "王\n小明", "你好")], offset=0.0, duration=None)   # 名稱含換行
+    # 錄影開始時被切到只剩 0.1 秒的字幕不放（只會閃一下）
+    cut = build_srt([(4.9, "甲", "被切掉"), (5.1, "乙", "留下")], offset=5.0, duration=None)
+    assert cut.count(" --> ") == 1 and "被切掉" not in cut and cut.startswith("1"+chr(10)+"00:00:00,100 --> ")
+    assert "01:00:00,000" in build_srt([(3605.0, "甲", "一小時後")], offset=5.0, duration=None)
+
+
+def _set_segments(mid, rows):
+    s = get_session()
+    s.query(TranscriptSegment).filter(TranscriptSegment.meeting_id == mid).delete()
+    for ts, text in rows:
+        s.add(TranscriptSegment(meeting_id=mid, speaker_id="s1", speaker_name="說話者 1", text=text, timestamp=ts))
+    s.commit()
+    s.close()
+
+
+def test_subtitle_file_written_next_to_each_video_and_updated_on_export(env):
+    from backend.core import export
+    mid = _meeting(status="recording")
+    _set_segments(mid, [(1.0, "錄影前"), (6.5, "第一段的話"), (12.5, "第二段的話")])
+    media.begin(mid)
+    media.on_audio(mid, "mic", _tone(15, 440))
+    for n, offset in ((1, 6.0), (2, 12.0)):
+        media.video_start(mid, "webm", offset)
+        media.video_chunk(mid, n, _video_bytes("webm", "libvpx", secs=2))
+        media.video_end(mid, n)
+    media.finalize(mid)
+    folder = _folder(mid)
+    one = (folder / "錄影-1.srt").read_bytes()
+    assert one.startswith(b"\xef\xbb\xbf")                              # UTF-8 BOM
+    one = one.decode("utf-8-sig")
+    assert "說話者 1：第一段的話" in one and "00:00:00,500 -->" in one
+    assert "錄影前" not in one and "第二段的話" not in one              # 只放這段錄影期間的句子
+    two = (folder / "錄影-2.srt").read_text(encoding="utf-8-sig")
+    assert "第二段的話" in two and "第一段的話" not in two
+    assert {f["name"] for f in meeting_files.list_files(folder) if f["type"] == "subtitle"} == {"錄影-1.srt", "錄影-2.srt"}
+    # 修改逐字稿後重新匯出：字幕檔一起更新
+    _set_segments(mid, [(6.5, "改過的字")])
+    export.export_transcript(mid)
+    assert "改過的字" in (folder / "錄影-1.srt").read_text(encoding="utf-8-sig")
+    assert not (folder / "錄影-2.srt").exists()                         # 這段錄影期間已經沒有任何一句
+    assert not list(folder.glob(".*"))
+
+
+def test_export_before_video_is_merged_writes_no_subtitle(env):
+    """停止錄音時匯出比錄影合併早完成：這時還沒有錄影檔，不寫字幕檔（合併完成後才寫）"""
+    from backend.core import export
+    mid = _meeting(status="recording", segs=("第一句", "第二句"))
+    media.begin(mid)
+    media.on_audio(mid, "mic", _tone(5, 440))
+    media.video_start(mid, "webm", 0.0)
+    media.video_chunk(mid, 1, _video_bytes("webm", "libvpx", secs=2))
+    export.export_transcript(mid)
+    folder = _folder(mid)
+    assert not list(folder.glob("*.srt"))
+    media.finalize(mid)
+    assert "我：第一句" in (folder / "錄影.srt").read_text(encoding="utf-8-sig")

@@ -7,7 +7,7 @@
 └─ 2026-12-13 1430 產品週會/
    ├─ 逐字稿.txt、逐字稿.json、人員進出紀錄.csv
    ├─ 錄音.m4a
-   └─ 錄影.mp4（錄影-2.mp4…）、media.json
+   └─ 錄影.mp4（錄影-2.mp4…）＋同名字幕檔 錄影.srt、media.json
 
 - 資料夾的完整路徑存在 meetings.folder：改了輸出資料夾的設定，只影響之後的會議
 - 刪除時只刪程式產生的檔案；使用者自己放進去的檔案保留，資料夾空了才刪
@@ -32,7 +32,7 @@ MEDIA_JSON = "media.json"
 # 程式產生的檔案（刪除會議時只刪這些）
 _GENERATED_RE = re.compile(
     r"^(逐字稿\.(txt|json)|人員進出紀錄\.csv|錄音\.m4a|media\.json|"
-    r"錄影(-\d+)?(（未合併）)?\.(mp4|webm)|\.[^/\\]+\.(pcm|part\.(mp4|webm)|tmp\.(mp4|webm|m4a)))$")
+    r"錄影(-\d+)?(（未合併）)?\.(mp4|webm|srt)|\.[^/\\]+\.(pcm|part\.(mp4|webm)|tmp\.(mp4|webm|m4a)|srt\.tmp))$")
 _BAD_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 _DEFAULT_TITLE = re.compile(r"^本機錄音 — \d{1,2}:\d{2}$")
 MAX_TITLE = 60
@@ -157,7 +157,8 @@ def list_files(folder: Optional[Path]) -> list:
             continue
         suffix = p.suffix.lower()
         kind = ("video" if suffix in (".mp4", ".webm") else "audio" if suffix in (".m4a", ".wav", ".mp3")
-                else "transcript" if suffix in (".txt", ".json") else "table" if suffix == ".csv" else "other")
+                else "transcript" if suffix in (".txt", ".json") else "table" if suffix == ".csv"
+                else "subtitle" if suffix == ".srt" else "other")
         out.append({"name": p.name, "size": p.stat().st_size, "type": kind})
     return out
 

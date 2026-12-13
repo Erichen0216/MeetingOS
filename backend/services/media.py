@@ -11,6 +11,7 @@
 - 每段錄影記下開始時的會議時間（offset），存在資料夾的 media.json；中途停了再錄就是第 N+1 段
 - 停止錄音後：把錄音中 [offset, offset＋長度] 的聲音合進影片（影片不重新編碼），寫出可以拖曳進度條的檔案；
   只有一段時叫「錄影.mp4」，多段時「錄影-1.mp4」「錄影-2.mp4」…。合併失敗時保留原始錄影（「錄影-N（未合併）」）
+- 每段錄影旁邊放同名的字幕檔（錄影.srt；core/export.py write_subtitles），重新匯出逐字稿時也會更新
 - 程式當機：下次啟動時把留下的暫存補做完（recover）
 """
 
@@ -334,10 +335,21 @@ def finalize(meeting_id: str) -> dict:
             return {"audio": None, "videos": []}
         _finalizing.add(meeting_id)
     try:
-        return _finalize(folder)
+        result = _finalize(folder)
     finally:
         with _lock:
             _finalizing.discard(meeting_id)
+    _subtitles(meeting_id)
+    return result
+
+
+def _subtitles(meeting_id: str) -> None:
+    """每段錄影旁邊的字幕檔（錄影.srt）。失敗只記錄"""
+    from backend.core import export
+    try:
+        export.write_subtitles(meeting_id)
+    except Exception:
+        logger.exception("Failed to write subtitle files")
 
 
 def _finalize(folder: Path) -> dict:
@@ -438,6 +450,7 @@ def recover() -> int:
         if any(f.glob(".*.pcm")) or any(f.glob(".錄影-*.part.*")):
             try:
                 _finalize(f)
+                _subtitles(mid)
                 count += 1
             except Exception:
                 logger.exception("Failed to recover meeting media")
